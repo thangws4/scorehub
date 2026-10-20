@@ -3,6 +3,8 @@ import type { Match } from '@/lib/supabase'
 export type AiPrediction = {
   model: string; home_goals: number; away_goals: number; p_home: number; p_draw: number; p_away: number
   p_btts: number; p_over25: number; confidence: 'low' | 'medium' | 'high'; factors: string[]; preview: string; created_at: string
+  with_lineups: boolean // viết sau khi công bố đội hình xuất phát
+  previous: { home_goals: number; away_goals: number; p_home: number; p_draw: number; p_away: number } | null // bản trước khi có đội hình
 }
 const CONF = { low: 'Thấp', medium: 'Trung bình', high: 'Cao' }
 const sign = (a: number, b: number) => Math.sign(a - b)
@@ -24,6 +26,12 @@ export function AiPreview({ ai, m }: { ai: AiPrediction; m: Match }) {
         <span className="text-sm italic text-chalk-400">Tỉ số dự đoán</span>
         <span className="font-display text-4xl text-bulb">{ai.home_goals}–{ai.away_goals}</span>
       </p>
+      {ai.with_lineups && (
+        <p className="text-sm italic text-chalk-400">
+          Theo đội hình xuất phát chính thức.
+          {ai.previous && <> Trước khi có đội hình: <span className="whitespace-nowrap">{ai.previous.home_goals}–{ai.previous.away_goals} ({ai.previous.p_home}% / {ai.previous.p_draw}% / {ai.previous.p_away}%)</span>.</>}
+        </p>
+      )}
 
       <div className="mt-2 flex h-2 overflow-hidden" role="img" aria-label={`${m.home_team} thắng ${ai.p_home}%, hoà ${ai.p_draw}%, ${m.away_team} thắng ${ai.p_away}%`}>
         {bars.map(([k, v, c]) => <span key={k} className={c} style={{ width: `${v}%` }} />)}

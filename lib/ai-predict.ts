@@ -42,6 +42,7 @@ Cách dự đoán:
 - Mẫu nhỏ (1-3 trận ở một giải cúp) dễ đánh lừa cả mô hình thống kê. Khi chênh lệch đẳng cấp giữa hai CLB hoặc hai nền bóng đá là rõ ràng (ví dụ một đội đá ở 5 giải hàng đầu châu Âu, đội kia không), hãy để điều đó nặng ký hơn vài trận cúp gần đây.
 
 - Danh sách chấn thương/treo giò trong hồ sơ là đáng tin: "chắc chắn vắng" là không ra sân, "có thể vắng" là bỏ ngỏ. Vắng trụ cột (cầu thủ ghi bàn, kiến tạo hoặc điểm chấm cao trong hồ sơ) đáng để điều chỉnh; vắng dự bị thì không.
+- Khi hồ sơ có đội hình xuất phát chính thức, đó là thông tin quan trọng nhất và mới nhất: xem sơ đồ, trụ cột nào đá chính, ai ngồi dự bị hay vắng mặt, đội có xoay tua không (nhiều cầu thủ quen thuộc ngồi ngoài, thường gặp ở cúp hoặc trước trận lớn). Nêu rõ ảnh hưởng của đội hình trong phần yếu tố then chốt.
 - Lịch sử đối đầu và xu hướng của trọng tài chỉ là yếu tố phụ, ảnh hưởng nhẹ; đối đầu từ nhiều mùa trước ít giá trị khi đội hình đã thay đổi.
 
 Nguồn thông tin: số liệu cụ thể chỉ lấy từ hồ sơ. Bạn được dùng hiểu biết chung, ổn định về đẳng cấp CLB và giải đấu, nhưng không khẳng định chấn thương, đội hình, chuyển nhượng hay sự kiện không có trong hồ sơ. Tiêu đề tin tức có thể cũ hoặc không liên quan; chỉ dùng khi rõ ràng nói về một trong hai đội.
@@ -234,9 +235,21 @@ export async function buildDossier(db: Admin, m: Match) {
 
   const lu = own.data?.lineups
   if (lu) {
-    lines.push('', '# Đội hình xuất phát đã công bố')
-    for (const s of ['home', 'away'] as const)
-      lines.push(`${s === 'home' ? m.home_team : m.away_team}${lu[s].formation ? ` (${lu[s].formation})` : ''}: ${lu[s].start.map((p) => p.name).join(', ')}`)
+    const POS: Record<string, string> = { G: 'thủ môn', D: 'hậu vệ', M: 'tiền vệ', F: 'tiền đạo' }
+    // Tên giữa hai nguồn khác nhau ("J. Diehl" / "Jonas Diehl") → so theo họ
+    const surname = (n: string) => tokens(n).at(-1)
+    const listed = (names: string[], key: string) => names.some((n) => tokens(n).includes(surname(key)!))
+    lines.push('', '# Đội hình xuất phát chính thức (đã công bố)')
+    for (const [s, id] of [['home', m.home_team_id], ['away', m.away_team_id]] as const) {
+      const l = lu[s]
+      lines.push(`${name(id)}${l.formation ? `, sơ đồ ${l.formation}` : ''}${l.coach ? `, HLV ${l.coach}` : ''}: ${l.start.map((p) => `${p.name} (${POS[p.pos] ?? p.pos})`).join(', ')}`)
+      if (l.subs.length) lines.push(`${name(id)} dự bị: ${l.subs.map((p) => p.name).join(', ')}`)
+      // Trụ cột (ghi bàn/kiến tạo nhiều nhất) không đá chính
+      const key = [...new Set([...(scorers.data ?? []), ...(assisters.data ?? [])].filter((p) => p.team_id === id).map((p) => p.name))].filter(surname)
+      const out = key.filter((k) => !listed(l.start.map((p) => p.name), k))
+        .map((k) => `${k} (${listed(l.subs.map((p) => p.name), k) ? 'ngồi dự bị' : 'không có tên trong danh sách thi đấu'})`)
+      if (out.length) lines.push(`${name(id)}, trụ cột không đá chính: ${out.join('; ')}`)
+    }
   }
 
   type Recent = Played & { id: number }

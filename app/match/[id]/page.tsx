@@ -54,7 +54,8 @@ async function Detail({ params }: Pick<PageProps<'/match/[id]'>, 'params'>) {
       <MatchDetails matchId={m.id} initial={details} names={{ home: m.home_team, away: m.away_team }} />
 
       <aside className="space-y-6 lg:sticky lg:top-4 lg:self-start">
-      {ai ? <AiPreview ai={ai} m={m} /> : (m.status === 'SCHEDULED' || m.status === 'TIMED') && <AiButton matchId={m.id} />}
+      {ai && <AiPreview ai={ai} m={m} />}
+      {(m.status === 'SCHEDULED' || m.status === 'TIMED') && (!ai ? <AiButton matchId={m.id} /> : !ai.with_lineups && details?.lineups && <AiButton matchId={m.id} redo />)}
       <Vote matchId={m.id} open={m.status === 'SCHEDULED' || m.status === 'TIMED'} home={m.home_team} away={m.away_team} />
       <section className="border border-frame p-4">
         <h2 className="text-2xl">Dự đoán tỉ số</h2>
