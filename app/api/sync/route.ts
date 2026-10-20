@@ -1,6 +1,6 @@
 import webpush from 'web-push'
-import { findFixture, toDetails, type ApifFixture } from '@/lib/apif'
-import { admin, apif, ensureProfile } from '@/lib/apif-api'
+import { toDetails, type ApifFixture } from '@/lib/apif'
+import { admin, apif, ensureProfile, mapApifIds } from '@/lib/apif-api'
 import { LIVE } from '@/lib/supabase'
 
 // Cho phép chạy lâu: đồng bộ cả mùa một giải có thể mất vài chục giây
@@ -39,6 +39,7 @@ type FdMatch = {
   homeTeam: FdTeam; awayTeam: FdTeam
   score: { fullTime: { home: number | null; away: number | null } }
   matchday: number | null
+  referees?: { name: string; type: string }[]
 }
 type FdPerson = { id: number; name: string; position?: string; section?: string; dateOfBirth?: string; nationality?: string }
 type TsdbEvent = {
@@ -92,6 +93,7 @@ function fdRows(matches: FdMatch[]) {
       home_score: m.score.fullTime.home,
       away_score: m.score.fullTime.away,
       matchday: m.matchday,
+      referee: m.referees?.find((r) => r.type === 'REFEREE')?.name ?? null,
     })),
   }
 }
@@ -238,22 +240,7 @@ async function syncDetails(db: Admin) {
   })
   if (!want.length) return 0 // không tốn request khi không có trận
 
-  // Ghép id API-Football cho trận chưa có: 1 request / ngày thi đấu
-  const unmapped = want.filter((m) => m.apif_id === null)
-  if (unmapped.length) {
-    const { data: teams } = await db.from('teams').select('id, name')
-      .in('id', [...new Set(unmapped.flatMap((m) => [m.home_team_id, m.away_team_id]))])
-    const names = (id: number, short: string) => [short, teams?.find((t) => t.id === id)?.name ?? '']
-    for (const day of new Set(unmapped.map((m) => iso(kickoff(m)).slice(0, 10)))) {
-      const fixtures = await apif<ApifFixture>(`/fixtures?date=${day}&timezone=UTC`)
-      for (const m of unmapped.filter((x) => iso(kickoff(x)).slice(0, 10) === day)) {
-        const f = findFixture({ utc_date: m.utc_date, home: names(m.home_team_id, m.home_team), away: names(m.away_team_id, m.away_team) }, fixtures)
-        // không thấy → ghi 0 để lần sau khỏi tốn request tra lại
-        m.apif_id = f?.fixture.id ?? 0
-        await db.from('matches').update({ apif_id: m.apif_id }).eq('id', m.id)
-      }
-    }
-  }
+  await mapApifIds(db, want) // ghép id API-Football: 1 request / ngày thi đấu
 
   // Ưu tiên khi quota có hạn: trận đang đá trước, rồi trận có nhiều người theo dõi
   const { data: favs } = await db.from('favorites').select('team_id')

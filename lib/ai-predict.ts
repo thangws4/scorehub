@@ -1,7 +1,7 @@
-// Nhận định trước trận bằng Claude. Chỉ chạy phía server (route đồng bộ).
+// Nhận định trước trận bằng LLM. Chỉ chạy phía server.
 import Anthropic from '@anthropic-ai/sdk'
-import { tokens } from './apif'
-import type { admin } from './apif-api'
+import { tokens, type Details, type PlayerRating } from './apif'
+import { apif, fdGet, mapApifIds, type admin } from './apif-api'
 import { getNews } from './feeds'
 import { normalize, predict, type AiRaw } from './predict'
 import { competitionLabel, vnDateTime, type Match } from './supabase'
@@ -41,11 +41,14 @@ Cách dự đoán:
 
 - Mẫu nhỏ (1-3 trận ở một giải cúp) dễ đánh lừa cả mô hình thống kê. Khi chênh lệch đẳng cấp giữa hai CLB hoặc hai nền bóng đá là rõ ràng (ví dụ một đội đá ở 5 giải hàng đầu châu Âu, đội kia không), hãy để điều đó nặng ký hơn vài trận cúp gần đây.
 
+- Danh sách chấn thương/treo giò trong hồ sơ là đáng tin: "chắc chắn vắng" là không ra sân, "có thể vắng" là bỏ ngỏ. Vắng trụ cột (cầu thủ ghi bàn, kiến tạo hoặc điểm chấm cao trong hồ sơ) đáng để điều chỉnh; vắng dự bị thì không.
+- Lịch sử đối đầu và xu hướng của trọng tài chỉ là yếu tố phụ, ảnh hưởng nhẹ; đối đầu từ nhiều mùa trước ít giá trị khi đội hình đã thay đổi.
+
 Nguồn thông tin: số liệu cụ thể chỉ lấy từ hồ sơ. Bạn được dùng hiểu biết chung, ổn định về đẳng cấp CLB và giải đấu, nhưng không khẳng định chấn thương, đội hình, chuyển nhượng hay sự kiện không có trong hồ sơ. Tiêu đề tin tức có thể cũ hoặc không liên quan; chỉ dùng khi rõ ràng nói về một trong hai đội.
 
 Văn phong: tiếng Việt tự nhiên, giọng bình luận của tờ báo (ngôi thứ ba, không xưng "tôi"), gọi tên đội đúng như trong hồ sơ. Mỗi yếu tố then chốt là một câu ngắn có con số cụ thể lấy từ hồ sơ; khi nói thứ hạng thì ghi đúng số (hạng 31/36), đừng diễn đạt thành "bét bảng" nếu không đúng.`
 
-// ---- Hồ sơ số liệu cho một trận (toàn bộ từ DB, không tốn quota API bóng đá) ----
+// ---- Hồ sơ số liệu cho một trận ----
 type Played = Pick<Match, 'utc_date' | 'competition_code' | 'home_team_id' | 'away_team_id' | 'home_team' | 'away_team' | 'home_score' | 'away_score'>
 const dm = (iso: string) => new Date(iso).toLocaleDateString('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh', day: '2-digit', month: '2-digit' })
 
@@ -67,11 +70,109 @@ function record(ms: Played[], teamId: number, venue: 'home' | 'away') {
   return games.length ? `${games.length} trận: ${w} thắng, ${d} hoà, ${l} thua, ghi ${gf}, thủng ${ga}` : 'chưa có trận'
 }
 
+// ---- Các yếu tố bổ sung; mỗi hàm tự nuốt lỗi để một nguồn hỏng không chặn cả hồ sơ ----
+const pct = (n: number, d: number) => `${Math.round((n / d) * 100)}%`
+
+// Trọng tài (football-data công bố vài ngày trước trận) + xu hướng mùa này từ các trận đã lưu
+async function refereeLines(db: Admin, m: Match) {
+  let referee = m.referee
+  if (!referee && m.id > 0) {
+    const r = await fdGet<{ referees?: { name: string; type: string }[] }>(`/matches/${m.id}`).catch(() => null)
+    referee = r?.referees?.find((x) => x.type === 'REFEREE')?.name ?? null
+    if (referee) await db.from('matches').update({ referee }).eq('id', m.id)
+  }
+  if (!referee) return ['Chưa công bố trọng tài']
+  const { data: games } = await db.from('matches').select('id, competition_code, home_score, away_score')
+    .eq('referee', referee).eq('status', 'FINISHED').not('home_score', 'is', null)
+  const g = games ?? []
+  const lines = [`Trọng tài chính: ${referee}`]
+  if (g.length >= 3) {
+    const home = g.filter((x) => x.home_score! > x.away_score!).length
+    const draw = g.filter((x) => x.home_score === x.away_score).length
+    const goals = g.reduce((s, x) => s + x.home_score! + x.away_score!, 0)
+    lines.push(`Mùa này điều khiển ${g.length} trận trong dữ liệu: chủ nhà thắng ${pct(home, g.length)}, hoà ${pct(draw, g.length)}, khách thắng ${pct(g.length - home - draw, g.length)}, trung bình ${(goals / g.length).toFixed(2)} bàn/trận`)
+    // Thẻ phạt: chỉ có ở các trận đã đồng bộ chi tiết
+    const { data: det } = await db.from('match_details').select('events').in('match_id', g.map((x) => x.id))
+    const withEvents = (det ?? []).filter((d) => Array.isArray(d.events) && d.events.length)
+    if (withEvents.length >= 2) {
+      const cards = withEvents.flatMap((d) => (d.events as { type: string; detail: string }[]).filter((e) => e.type === 'Card'))
+      const red = cards.filter((c) => c.detail.includes('Red')).length
+      lines.push(`Thẻ phạt trong ${withEvents.length} trận có chi tiết: trung bình ${((cards.length - red) / withEvents.length).toFixed(1)} thẻ vàng, ${(red / withEvents.length).toFixed(2)} thẻ đỏ/trận`)
+    }
+  } else lines.push('Ít dữ liệu về trọng tài này trong mùa (dưới 3 trận)')
+  return lines
+}
+
+// Đối đầu nhiều mùa từ football-data (kèm trọng tài); trận ngoài football-data thì dùng DB
+type FdH2h = { matches: { utcDate: string; competition: { code: string }; homeTeam: { name: string; shortName?: string }; awayTeam: { name: string; shortName?: string }; score: { fullTime: { home: number | null; away: number | null } }; referees?: { name: string; type: string }[] }[] }
+async function h2hLines(m: Match, fallback: Played[]) {
+  const data = m.id > 0 ? await fdGet<FdH2h>(`/matches/${m.id}/head2head?limit=10`).catch(() => null) : null
+  const rows = data?.matches.filter((x) => x.score.fullTime.home !== null) ?? []
+  if (rows.length) {
+    let hw = 0, d = 0, aw = 0
+    const lines = rows.map((x) => {
+      const homeIsHome = (x.homeTeam.shortName ?? x.homeTeam.name) === m.home_team || x.homeTeam.name.includes(m.home_team)
+      const [a, b] = homeIsHome ? [x.score.fullTime.home!, x.score.fullTime.away!] : [x.score.fullTime.away!, x.score.fullTime.home!]
+      if (a > b) hw++; else if (a === b) d++; else aw++
+      const ref = x.referees?.find((r) => r.type === 'REFEREE')?.name
+      return `${x.utcDate.slice(0, 10)} ${competitionLabel(x.competition.code) ?? x.competition.code}: ${x.homeTeam.shortName ?? x.homeTeam.name} ${x.score.fullTime.home}-${x.score.fullTime.away} ${x.awayTeam.shortName ?? x.awayTeam.name}${ref ? ` (trọng tài ${ref})` : ''}`
+    })
+    return [`${rows.length} trận gần nhất: ${m.home_team} thắng ${hw}, hoà ${d}, ${m.away_team} thắng ${aw}`, ...lines]
+  }
+  if (fallback.length) return fallback.map((x) => `${dm(x.utc_date)}: ${x.home_team} ${x.home_score}-${x.away_score} ${x.away_team}`)
+  return ['Chưa có trận đối đầu trong dữ liệu']
+}
+
+// Chấn thương / treo giò từ API-Football (gói Free: chỉ trận hôm qua → ngày mai; lỗi/hết quota thì bỏ qua)
+async function absenceLines(db: Admin, m: Match) {
+  if (!process.env.APIFOOTBALL_KEY) return null
+  try {
+    let aid = m.apif_id ?? null
+    if (aid === null) {
+      if (Math.abs(Date.parse(m.utc_date) - Date.now()) > 2 * 864e5) return null // ngoài khung gói Free, khỏi tốn request
+      // ghép id cho cả ngày thi đấu trong 1 request
+      const day = new Date(m.utc_date).toISOString().slice(0, 10)
+      const { data: sameDay } = await db.from('matches').select('id, apif_id, utc_date, home_team, away_team, home_team_id, away_team_id')
+        .gte('utc_date', `${day}T00:00:00Z`).lte('utc_date', `${day}T23:59:59Z`).is('apif_id', null)
+      await mapApifIds(db, sameDay ?? [])
+      aid = sameDay?.find((x) => x.id === m.id)?.apif_id ?? null
+    }
+    if (!aid) return null
+    const list = await apif<{ team: { name: string }; player: { name: string; type: string; reason: string } }>(`/injuries?fixture=${aid}`)
+    if (!list.length) return ['Nguồn dữ liệu không ghi nhận cầu thủ nào vắng mặt']
+    const type = (t: string) => (t === 'Missing Fixture' ? 'chắc chắn vắng' : 'có thể vắng')
+    return [...new Set(list.map((x) => `${x.team.name}: ${x.player.name}, ${type(x.player.type)} (${x.player.reason})`))] // API hay trả trùng
+  } catch (e) {
+    console.error('[ai] chấn thương', m.id, (e as Error).message)
+    return null
+  }
+}
+
+// Phong độ cá nhân: điểm trung bình trong các trận gần đây có số liệu chi tiết
+async function playerFormLines(db: Admin, teamId: number, teamName: string, recent: (Played & { id: number })[]) {
+  if (!recent.length) return []
+  const { data } = await db.from('match_details').select('match_id, players').in('match_id', recent.map((r) => r.id)).not('players', 'is', null)
+  const stats = new Map<string, { r: number[]; g: number; a: number }>()
+  for (const d of data ?? []) {
+    const side = recent.find((r) => r.id === d.match_id)!.home_team_id === teamId ? 'home' : 'away'
+    for (const p of (d.players as Record<string, PlayerRating[]>)[side] ?? []) {
+      if (!p.rating) continue
+      const s = stats.get(p.name) ?? { r: [], g: 0, a: 0 }
+      s.r.push(p.rating); s.g += p.goals; s.a += p.assists
+      stats.set(p.name, s)
+    }
+  }
+  const top = [...stats].filter(([, s]) => s.r.length >= 2)
+    .map(([n, s]) => ({ n, avg: s.r.reduce((x, y) => x + y, 0) / s.r.length, ...s }))
+    .sort((x, y) => y.avg - x.avg).slice(0, 4)
+  return top.length ? [`${teamName}: ${top.map((p) => `${p.n} điểm TB ${p.avg.toFixed(1)} (${p.r.length} trận, ${p.g} bàn, ${p.a} kiến tạo)`).join('; ')}`] : []
+}
+
 export async function buildDossier(db: Admin, m: Match) {
   const ids = [m.home_team_id, m.away_team_id]
-  const cols = 'utc_date, competition_code, home_team_id, away_team_id, home_team, away_team, home_score, away_score'
+  const cols = 'id, utc_date, competition_code, home_team_id, away_team_id, home_team, away_team, home_score, away_score'
   const finished = (q: ReturnType<ReturnType<Admin['from']>['select']>) => q.eq('status', 'FINISHED').not('home_score', 'is', null)
-  const [teams, table, homeRecent, awayRecent, season, h2h, scorers, votes, news] = await Promise.all([
+  const [teams, table, homeRecent, awayRecent, season, h2h, scorers, assisters, own, votes, news, referee, absences] = await Promise.all([
     db.from('teams').select('id, name, venue').in('id', ids),
     // mọi giải của hai đội (kể cả giải quốc nội) để thấy chênh lệch đẳng cấp
     db.from('standings').select('competition_code, team_id, group_name, position, played, won, draw, lost, goals_for, goals_against, points').in('team_id', ids),
@@ -83,8 +184,12 @@ export async function buildDossier(db: Admin, m: Match) {
       .or(`and(home_team_id.eq.${ids[0]},away_team_id.eq.${ids[1]}),and(home_team_id.eq.${ids[1]},away_team_id.eq.${ids[0]})`)
       .order('utc_date', { ascending: false }).limit(5),
     db.from('players').select('name, team_id, goals, assists').in('team_id', ids).gt('goals', 0).order('goals', { ascending: false }).limit(10),
+    db.from('players').select('name, team_id, assists').in('team_id', ids).gt('assists', 0).order('assists', { ascending: false }).limit(10),
+    db.from('match_details').select('lineups').eq('match_id', m.id).maybeSingle<Pick<Details, 'lineups'>>(),
     db.rpc('vote_counts', { mid: m.id }),
     getNews().catch(() => []),
+    refereeLines(db, m).catch(() => null),
+    absenceLines(db, m),
   ])
   const name = (id: number) => (id === m.home_team_id ? m.home_team : m.away_team)
   const venue = teams.data?.find((t) => t.id === m.home_team_id)?.venue
@@ -121,14 +226,32 @@ export async function buildDossier(db: Admin, m: Match) {
     if (!recent.data?.length) lines.push('Chưa có dữ liệu')
   }
 
-  lines.push('', '# Đối đầu gần đây')
-  lines.push(...((h2h.data ?? []) as Played[]).map((x) => `${dm(x.utc_date)}: ${x.home_team} ${x.home_score}-${x.away_score} ${x.away_team}`))
-  if (!h2h.data?.length) lines.push('Chưa có trận đối đầu trong dữ liệu')
+  lines.push('', '# Lịch sử đối đầu (nhiều mùa, mới nhất trước)', ...await h2hLines(m, (h2h.data ?? []) as Played[]))
 
-  lines.push('', '# Cầu thủ ghi bàn nhiều nhất (mùa này)')
+  if (referee) lines.push('', '# Trọng tài', ...referee)
+
+  if (absences) lines.push('', '# Chấn thương và treo giò (nguồn API-Football)', ...absences)
+
+  const lu = own.data?.lineups
+  if (lu) {
+    lines.push('', '# Đội hình xuất phát đã công bố')
+    for (const s of ['home', 'away'] as const)
+      lines.push(`${s === 'home' ? m.home_team : m.away_team}${lu[s].formation ? ` (${lu[s].formation})` : ''}: ${lu[s].start.map((p) => p.name).join(', ')}`)
+  }
+
+  type Recent = Played & { id: number }
+  const form = (await Promise.all([
+    playerFormLines(db, m.home_team_id, m.home_team, (homeRecent.data ?? []) as Recent[]),
+    playerFormLines(db, m.away_team_id, m.away_team, (awayRecent.data ?? []) as Recent[]),
+  ].map((p) => p.catch(() => [] as string[])))).flat()
+  if (form.length) lines.push('', '# Cầu thủ phong độ cao (điểm chấm trung bình các trận gần đây, thang 10)', ...form)
+
+  lines.push('', '# Cầu thủ ghi bàn và kiến tạo nhiều nhất (mùa này)')
   for (const id of ids) {
     const top = (scorers.data ?? []).filter((p) => p.team_id === id).slice(0, 3)
-    lines.push(`${name(id)}: ${top.length ? top.map((p) => `${p.name} ${p.goals} bàn, ${p.assists} kiến tạo`).join('; ') : 'không có dữ liệu'}`)
+    const ast = (assisters.data ?? []).filter((p) => p.team_id === id).slice(0, 3)
+    lines.push(`${name(id)} ghi bàn: ${top.length ? top.map((p) => `${p.name} ${p.goals} bàn, ${p.assists} kiến tạo`).join('; ') : 'không có dữ liệu'}`)
+    if (ast.length) lines.push(`${name(id)} kiến tạo: ${ast.map((p) => `${p.name} ${p.assists}`).join('; ')}`)
   }
 
   if (m.xg_home !== null && m.xg_away !== null) {

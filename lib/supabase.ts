@@ -22,6 +22,8 @@ export type Match = {
   xg_home: number | null
   xg_away: number | null
   matchday: number | null
+  referee?: string | null
+  apif_id?: number | null // id API-Football; 0 = đã tra nhưng không thấy
   ai?: { home_goals: number; away_goals: number } | null // nhúng từ ai_predictions khi trang có select
 }
 

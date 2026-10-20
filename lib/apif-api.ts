@@ -1,7 +1,7 @@
 // Chỉ chạy phía server: gọi API-Football + ghi DB bằng secret key.
 import { createClient } from '@supabase/supabase-js'
 import {
-  pickProfile, searchTerm, toCareer, toSeasonStats,
+  findFixture, pickProfile, type ApifFixture, searchTerm, toCareer, toSeasonStats,
   type ApifPlayerSeason, type ApifProfile, type CareerStint, type SeasonStat,
 } from './apif'
 
@@ -72,4 +72,32 @@ export async function ensureProfile(p: { id: number; name: string; date_of_birth
     console.error('[profile]', p.id, (e as Error).message) // hết quota… → dùng dữ liệu đã có
   }
   return row
+}
+
+type Mappable = { id: number; apif_id: number | null; utc_date: string; home_team: string; away_team: string; home_team_id: number; away_team_id: number }
+
+// Ghép id API-Football cho trận chưa có (1 request / ngày thi đấu; gói Free chỉ tra được hôm qua → ngày mai).
+// Không thấy → ghi 0 để lần sau khỏi tốn request tra lại.
+export async function mapApifIds(db: ReturnType<typeof admin>, matches: Mappable[]) {
+  const unmapped = matches.filter((m) => m.apif_id === null)
+  if (!unmapped.length) return
+  const day = (m: Mappable) => new Date(m.utc_date).toISOString().slice(0, 10)
+  const { data: teams } = await db.from('teams').select('id, name')
+    .in('id', [...new Set(unmapped.flatMap((m) => [m.home_team_id, m.away_team_id]))])
+  const names = (id: number, short: string) => [short, teams?.find((t) => t.id === id)?.name ?? '']
+  for (const d of new Set(unmapped.map(day))) {
+    const fixtures = await apif<ApifFixture>(`/fixtures?date=${d}&timezone=UTC`)
+    for (const m of unmapped.filter((x) => day(x) === d)) {
+      const f = findFixture({ utc_date: m.utc_date, home: names(m.home_team_id, m.home_team), away: names(m.away_team_id, m.away_team) }, fixtures)
+      m.apif_id = f?.fixture.id ?? 0
+      await db.from('matches').update({ apif_id: m.apif_id }).eq('id', m.id)
+    }
+  }
+}
+
+// football-data.org (miễn phí, 10 request/phút)
+export async function fdGet<T>(path: string): Promise<T> {
+  const res = await fetch(`https://api.football-data.org/v4${path}`, { headers: { 'X-Auth-Token': process.env.FOOTBALL_DATA_API_KEY ?? '' } })
+  if (!res.ok) throw new Error(`football-data ${path}: HTTP ${res.status}`)
+  return res.json()
 }
