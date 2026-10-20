@@ -10,7 +10,9 @@ Tỉ số bóng đá trực tiếp + dự đoán tỉ số, viết bằng **Next
 | Yêu thích | Theo dõi đội bằng tài khoản ẩn danh (không cần đăng ký) |
 | Thông báo | Trigger `notify_match_change` tạo thông báo (bắt đầu, bàn thắng, hết hiệp 1, kết thúc) → toast realtime + **Web Push** khi đã đóng tab |
 | Tin tức / chuyển nhượng | RSS VnExpress, Thanh Niên, Tuổi Trẻ, Dân Trí (cache vài phút); lọc chuyển nhượng theo từ khoá |
-| Cầu thủ | Đội hình, thông tin cầu thủ, vua phá lưới, tìm kiếm |
+| Cầu thủ | Ảnh, hồ sơ, thống kê mùa theo giải, các trận có số liệu cá nhân, sự nghiệp (API-Football); vua phá lưới, tìm kiếm |
+| Giải đấu | Trang giải: lịch theo vòng, BXH, vua phá lưới, đội hình tiêu biểu của vòng; bộ chọn giải nhóm theo khu vực, chỉ hiện giải đang diễn ra |
+| Tìm kiếm, bình chọn | Tìm đội/cầu thủ/giải không cần dấu (`search_all` + unaccent); bình chọn "Ai sẽ thắng?" 1 phiếu/người (RLS) |
 | Bảng xếp hạng | football-data `/standings` (5 giải VĐQG, C1, các bảng World Cup) + phong độ 5 trận tính từ kết quả |
 | Đội hình ra sân, diễn biến, thống kê, **điểm cầu thủ realtime** | API-Football → bảng `match_details` → Realtime; sơ đồ sân theo `grid` của API, thang màu điểm kiểu Sofascore |
 
@@ -33,8 +35,10 @@ Seed (`supabase/seed.sql`) là **dữ liệu mẫu** tính theo giờ hiện t�
 ```bash
 npm run sync                      # tỉ số hôm qua → mai
 npm run sync -- competition=PL    # cả mùa + đội hình + vua phá lưới + BXH (PL, PD, SA, BL1, FL1, CL, WC)
-npm run sync -- source=tsdb       # C2, C3, ĐT Việt Nam
+npm run sync -- source=tsdb       # C2, C3, MLS, Saudi Pro League, cúp Anh & Tây Ban Nha, ĐT Việt Nam
+npm run sync -- source=standings  # bảng xếp hạng các giải đang diễn ra
 npm run sync -- source=details    # đội hình, diễn biến, thống kê, điểm cầu thủ (cần APIFOOTBALL_KEY)
+npm run sync -- source=profiles   # ảnh + hồ sơ cho cầu thủ ghi nhiều bàn (cần APIFOOTBALL_KEY)
 ```
 
 Mỗi lệnh `competition=` tốn 4 request; gói miễn phí giới hạn 10 request/phút. Dev server chạy cổng khác thì đặt `SITE` (PowerShell: `$env:SITE="http://localhost:3001"`).
@@ -67,6 +71,8 @@ $$;
 select cron.schedule('sync-live', '* * * * *', $$ select sync('') $$);
 select cron.schedule('sync-tsdb', '*/10 * * * *', $$ select sync('?source=tsdb') $$);
 -- API-Football gói Free: 10 phút/lần (+ APIFOOTBALL_MAX_PER_RUN=3); gói trả phí: '* * * * *'
+select cron.schedule('sync-standings', '5 * * * *', $$ select sync('?source=standings') $$);
+select cron.schedule('sync-profiles', '15 * * * *', $$ select sync('?source=profiles') $$);
 select cron.schedule('sync-details', '*/10 * * * *', $$ select sync('?source=details') $$);
 -- mỗi giải 1 lần/ngày, lệch phút để không vượt 10 request/phút
 select cron.schedule('sync-' || c, (i * 2) || ' 3 * * *', format($$ select sync('?competition=%s') $$, c))

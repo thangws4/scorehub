@@ -31,7 +31,7 @@ export default function FavoritesPage() {
     })()
   }, [])
 
-  if (!teams) return <p className="text-zinc-500">Đang tải…</p>
+  if (!teams) return <p className="text-chalk-500">Đang tải…</p>
 
   return (
     <div className="space-y-6">
@@ -39,7 +39,7 @@ export default function FavoritesPage() {
       {teams.length ? (
         <ul className="grid gap-3 sm:grid-cols-2">
           {teams.map((t) => (
-            <li key={t.id} className="flex items-center justify-between gap-3 rounded-xl border border-white/10 bg-navy-900/60 p-3">
+            <li key={t.id} className="flex items-center justify-between gap-3 rounded-xl border border-frame bg-panel/60 p-3">
               <Link href={`/team/${t.id}`} className="flex min-w-0 items-center gap-3 hover:underline">
                 <Crest src={t.crest} name={t.name} size={32} />
                 <span className="truncate font-semibold">{t.short_name ?? t.name}</span>
@@ -49,8 +49,8 @@ export default function FavoritesPage() {
           ))}
         </ul>
       ) : (
-        <p className="rounded-xl border border-dashed border-white/10 p-8 text-center text-zinc-400">
-          Chưa theo dõi đội nào. Mở trang một đội (bấm vào tên đội trong trận đấu) và bấm <b>☆ Theo dõi</b> để nhận thông báo.
+        <p className="rounded-xl border border-dashed border-frame p-8 text-center text-chalk-400">
+          Chưa theo dõi đội nào. Mở trang một đội (bấm vào tên đội trong trận đấu) và bấm <b>Theo dõi</b> để nhận thông báo.
         </p>
       )}
       {matches.length > 0 && (

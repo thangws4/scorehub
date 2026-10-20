@@ -1,12 +1,13 @@
 import Link from 'next/link'
 import { Suspense } from 'react'
+import { CompetitionPicker } from '@/components/picker'
 import { Crest } from '@/components/ui'
-import { COMPETITIONS, supabase, type Team } from '@/lib/supabase'
+import { COMPETITIONS, activeCompetitions, supabase, type Team } from '@/lib/supabase'
 
 export const metadata = { title: 'Bảng xếp hạng' }
 
-// football-data (gói miễn phí) có bảng xếp hạng các giải này; C2/C3 không có
-const TABLES = COMPETITIONS.filter(([code]) => !['EL', 'UECL', 'VN'].includes(code))
+// Giải có bảng xếp hạng (nguồn football-data, gói miễn phí)
+const TABLES = ['CL', 'PL', 'PD', 'SA', 'BL1', 'FL1', 'WC']
 
 type Row = {
   group_name: string; position: number; team_id: number; played: number; won: number; draw: number; lost: number
@@ -16,8 +17,8 @@ type Row = {
 export default function StandingsPage({ searchParams }: PageProps<'/standings'>) {
   return (
     <div className="space-y-4">
-      <h1 className="text-2xl font-black">Bảng xếp hạng</h1>
-      <Suspense fallback={<p className="text-zinc-500">Đang tải…</p>}>
+      <h1 className="text-4xl">Bảng xếp hạng</h1>
+      <Suspense fallback={<p className="text-chalk-500">Đang tải…</p>}>
         <Standings searchParams={searchParams} />
       </Suspense>
     </div>
@@ -26,7 +27,10 @@ export default function StandingsPage({ searchParams }: PageProps<'/standings'>)
 
 async function Standings({ searchParams }: Pick<PageProps<'/standings'>, 'searchParams'>) {
   const sp = await searchParams
-  const c = TABLES.some(([code]) => code === sp.c) ? (sp.c as string) : 'PL'
+  const c = typeof sp.c === 'string' && TABLES.includes(sp.c) ? sp.c : 'PL'
+  // Chỉ giải đang diễn ra; giải đang chọn vẫn giữ trong danh sách
+  const tabs = (await activeCompetitions()).filter(([code]) => TABLES.includes(code))
+  if (!tabs.some(([code]) => code === c)) tabs.push(COMPETITIONS.find(([code]) => code === c)!)
   const [{ data: rows, error }, { data: recent }] = await Promise.all([
     supabase.from('standings').select('*, team:teams(id, name, short_name, crest)')
       .eq('competition_code', c).order('group_name').order('position').returns<Row[]>(),
@@ -42,21 +46,17 @@ async function Standings({ searchParams }: Pick<PageProps<'/standings'>, 'search
       return mine > theirs ? 'T' : mine === theirs ? 'H' : 'B'
     })
   const groups = Object.entries(Object.groupBy(rows, (r) => r.group_name)) as [string, Row[]][]
-  const chip = (active: boolean) =>
-    `shrink-0 rounded-full border px-3 py-1 text-sm ${active ? 'border-brand-400 bg-brand-400 text-navy-950 font-semibold' : 'border-white/15 text-zinc-300 hover:border-white/40'}`
 
   return (
     <>
-      <div className="flex gap-2 overflow-x-auto pb-1">
-        {TABLES.map(([code, label]) => <Link key={code} href={`/standings?c=${code}`} className={chip(c === code)}>{label}</Link>)}
-      </div>
-      {!rows.length && <p className="rounded-xl border border-dashed border-white/10 p-8 text-center text-zinc-500">Chưa có bảng xếp hạng (chạy đồng bộ giải này trước).</p>}
+      <CompetitionPicker items={tabs} current={c} href={(code) => `/standings?c=${code || 'PL'}`} showAll={false} />
+      {!rows.length && <p className="rounded-xl border border-dashed border-frame p-8 text-center text-chalk-500">Chưa có bảng xếp hạng (chạy đồng bộ giải này trước).</p>}
       {groups.map(([group, table]) => (
-        <section key={group} className="overflow-hidden rounded-xl border border-white/10 bg-navy-900/60">
-          {group && <h2 className="border-b border-white/10 px-4 py-2 text-sm font-semibold text-zinc-300">{group.replace('Group', 'Bảng')}</h2>}
+        <section key={group} className="overflow-hidden rounded-xl border border-frame bg-panel/60">
+          {group && <h2 className="border-b border-frame px-4 py-2 text-sm font-semibold text-chalk-300">{group.replace('Group', 'Bảng')}</h2>}
           <table className="w-full text-sm tabular-nums">
-            <thead className="text-xs text-zinc-400">
-              <tr className="border-b border-white/10">
+            <thead className="text-xs text-chalk-400">
+              <tr className="border-b border-frame">
                 <th className="w-8 py-2 pl-3 text-left">#</th>
                 <th className="py-2 text-left">Đội</th>
                 <th className="px-1 py-2" title="Số trận">Tr</th>
@@ -68,10 +68,10 @@ async function Standings({ searchParams }: Pick<PageProps<'/standings'>, 'search
                 <th className="hidden py-2 pr-3 md:table-cell">Phong độ</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-white/5">
+            <tbody className="divide-y divide-frame/25">
               {table.map((r) => (
-                <tr key={r.team_id} className="hover:bg-white/5">
-                  <td className="py-2 pl-3 text-zinc-400">{r.position}</td>
+                <tr key={r.team_id} className="hover:bg-panel-hi">
+                  <td className="py-2 pl-3 text-chalk-400">{r.position}</td>
                   <td className="py-2">
                     <Link href={`/team/${r.team_id}`} className="flex items-center gap-2 hover:underline">
                       <Crest src={r.team.crest} name={r.team.name} size={20} />
@@ -82,12 +82,12 @@ async function Standings({ searchParams }: Pick<PageProps<'/standings'>, 'search
                   <td className="hidden px-1 text-center sm:table-cell">{r.won}</td>
                   <td className="hidden px-1 text-center sm:table-cell">{r.draw}</td>
                   <td className="hidden px-1 text-center sm:table-cell">{r.lost}</td>
-                  <td className="px-1 text-center text-zinc-300">{r.goals_for - r.goals_against > 0 ? '+' : ''}{r.goals_for - r.goals_against}</td>
-                  <td className="px-2 text-center font-bold">{r.points}</td>
+                  <td className="px-1 text-center text-chalk-300">{r.goals_for - r.goals_against > 0 ? '+' : ''}{r.goals_for - r.goals_against}</td>
+                  <td className="px-2 text-center font-display text-2xl leading-none text-bulb">{r.points}</td>
                   <td className="hidden pr-3 md:table-cell">
                     <span className="flex gap-1">
                       {form(r.team_id).map((f, i) => (
-                        <span key={i} className={`grid size-5 place-items-center rounded text-[10px] font-bold ${f === 'T' ? 'bg-brand-500 text-navy-950' : f === 'H' ? 'bg-zinc-500' : 'bg-red-500'}`}>{f}</span>
+                        <span key={i} className={`grid size-5 place-items-center rounded text-[10px] font-bold ${f === 'T' ? 'bg-turf-500 text-panel' : f === 'H' ? 'bg-chalk-500 text-panel' : 'bg-signal text-panel'}`}>{f}</span>
                       ))}
                     </span>
                   </td>

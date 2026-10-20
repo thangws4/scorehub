@@ -2,9 +2,9 @@
 
 import Link from 'next/link'
 import { useEffect, useId, useState } from 'react'
-import { supabase, LIVE, vnDateTime, type Match } from '@/lib/supabase'
+import { competitionLabel, supabase, vnDateTime, type Match } from '@/lib/supabase'
 import { predict } from '@/lib/predict'
-import { Crest, PredictionBar, StatusBadge } from './ui'
+import { Crest, StatusBadge } from './ui'
 
 // Nhận cập nhật tỉ số qua Supabase Realtime cho đúng các trận đang hiển thị.
 // Cha truyền `key` khác nhau khi danh sách đổi (vd. đổi ngày) để state khởi tạo lại.
@@ -28,19 +28,22 @@ export function useLiveMatches(initial: Match[]) {
   return matches
 }
 
-const score = (m: Match) => (m.home_score === null ? '–' : `${m.home_score} - ${m.away_score}`)
-
+// Trang Kết quả: mỗi giải một mục, xếp 2 cột như báo in
 export function MatchList({ initial, grouped = true }: { initial: Match[]; grouped?: boolean }) {
   const matches = useLiveMatches(initial)
   const groups = grouped
-    ? Object.entries(Object.groupBy(matches, (m) => m.competition)) as [string, Match[]][]
+    ? Object.entries(Object.groupBy(matches, (m) => m.competition_code)) as [string, Match[]][]
     : [['', matches] as [string, Match[]]]
   return (
-    <div className="space-y-4">
-      {groups.map(([competition, ms]) => (
-        <section key={competition} className="overflow-hidden rounded-xl border border-white/10 bg-navy-900/60">
-          {competition && <h2 className="border-b border-white/10 px-4 py-2 text-sm font-semibold text-zinc-300">{competition}</h2>}
-          <ul className="divide-y divide-white/5">
+    <div className={grouped ? 'gap-10 md:columns-2 2xl:columns-3 md:[column-rule:1px_solid_var(--color-frame)]' : ''}>
+      {groups.map(([code, ms]) => (
+        <section key={code} className="mb-4 break-inside-avoid sm:mb-6">
+          {code && (
+            <h2 className="border-t-[3px] border-bulb pt-0.5 text-xl sm:text-2xl">
+              <Link href={`/competition/${code}`} className="hover:text-bulb">{competitionLabel(code) ?? ms[0].competition}</Link>
+            </h2>
+          )}
+          <ul className="divide-y divide-frame/25 border-b border-frame">
             {ms.map((m) => <MatchRow key={m.id} m={m} showDate={!grouped} />)}
           </ul>
         </section>
@@ -49,61 +52,57 @@ export function MatchList({ initial, grouped = true }: { initial: Match[]; group
   )
 }
 
-// Kiểu livescore: mỗi đội một dòng, tỉ số bên phải, dự đoán ở cột cuối
+// Một dòng kết quả: giờ | đội nhà  3–1  đội khách | dự đoán (nghiêng, đỏ)
 function MatchRow({ m, showDate }: { m: Match; showDate: boolean }) {
   const top = m.xg_home !== null && m.xg_away !== null ? predict(m.xg_home, m.xg_away).top[0] : null
-  const live = LIVE.includes(m.status)
   const done = m.status === 'FINISHED' && m.home_score !== null && m.away_score !== null
-  const side = (name: string, crest: string | null, goals: number | null, other: number | null) => (
-    <>
-      <span className={`flex min-w-0 items-center gap-2 ${done && goals! < other! ? 'text-zinc-400' : ''}`}>
-        <Crest src={crest} name={name} size={20} />
-        <span className="truncate">{name}</span>
-      </span>
-      <span className={`text-right font-bold tabular-nums ${live ? 'text-red-300' : done && goals! < other! ? 'text-zinc-400' : ''}`}>
-        {goals ?? ''}
-      </span>
-    </>
-  )
+  const lost = (a: number | null, b: number | null) => done && a! < b!
   return (
     <li>
       <Link
         href={`/match/${m.id}`}
-        className={`grid ${showDate ? 'grid-cols-[5.5rem_1fr_1.5rem_4rem]' : 'grid-cols-[3.5rem_1fr_1.5rem_4rem]'} items-center gap-x-2 gap-y-1 px-4 py-2.5 transition hover:bg-white/5`}
+        className={`grid ${showDate ? 'grid-cols-[5.5rem_1fr_auto_1fr_2.5rem]' : 'grid-cols-[2.25rem_1fr_auto_1fr_2.25rem] sm:grid-cols-[3rem_1fr_auto_1fr_2.5rem]'} items-center gap-x-2 py-1.5 hover:bg-panel-hi`}
       >
-        <span className="row-span-2"><StatusBadge m={m} showDate={showDate} /></span>
-        {side(m.home_team, m.home_crest, m.home_score, m.away_score)}
-        <span className="row-span-2 border-l border-white/10 text-center text-xs text-zinc-500">
-          {top && <>Dự đoán<br /><b className="text-sm text-amber-300">{top.home}-{top.away}</b></>}
+        <StatusBadge m={m} showDate={showDate} />
+        <span className={`flex min-w-0 items-center justify-end gap-1.5 text-right font-semibold ${lost(m.home_score, m.away_score) ? 'text-chalk-400' : ''}`}>
+          <span className="truncate">{m.home_team}</span>
+          <span className="hidden sm:inline-flex"><Crest src={m.home_crest} name={m.home_team} size={18} /></span>
         </span>
-        {side(m.away_team, m.away_crest, m.away_score, m.home_score)}
+        <span className="min-w-12 text-center font-display text-xl tabular-nums">
+          {m.home_score === null ? <span className="text-chalk-400">v</span> : `${m.home_score}–${m.away_score}`}
+        </span>
+        <span className={`flex min-w-0 items-center gap-1.5 font-semibold ${lost(m.away_score, m.home_score) ? 'text-chalk-400' : ''}`}>
+          <span className="hidden sm:inline-flex"><Crest src={m.away_crest} name={m.away_team} size={18} /></span>
+          <span className="truncate">{m.away_team}</span>
+        </span>
+        <span className="text-right text-sm italic text-bulb">
+          {top && <><span className="sr-only">Dự đoán </span>{top.home}-{top.away}</>}
+        </span>
       </Link>
     </li>
   )
 }
 
+// Bài chính trang trận: kicker tên giải, headline tỉ số, dòng thời gian, khối in lưới chấm
 export function Scoreboard({ initial }: { initial: Match }) {
   const [m] = useLiveMatches([initial])
-  const team = (id: number, name: string, crest: string | null) => (
-    <Link href={`/team/${id}`} className="flex flex-col items-center gap-2 text-center hover:underline">
-      <Crest src={crest} name={name} size={64} />
-      <span className="font-semibold">{name}</span>
-    </Link>
-  )
+  const score = m.home_score === null ? 'gặp' : `${m.home_score}–${m.away_score}`
   return (
-    <div className="rounded-2xl border border-white/10 bg-gradient-to-b from-brand-950/60 to-navy-900 p-6">
-      <p className="text-center text-sm text-zinc-400">{m.competition} · {vnDateTime(m.utc_date)}</p>
-      <div className="mt-4 grid grid-cols-[1fr_auto_1fr] items-center gap-4">
-        {team(m.home_team_id, m.home_team, m.home_crest)}
-        <div className="text-center">
-          <div className="text-4xl font-black tabular-nums">{score(m)}</div>
-          <div className="mt-1"><StatusBadge m={m} /></div>
-        </div>
-        {team(m.away_team_id, m.away_team, m.away_crest)}
-      </div>
-      {m.xg_home !== null && m.xg_away !== null && (
-        <div className="mx-auto mt-6 max-w-sm"><PredictionBar xgHome={m.xg_home} xgAway={m.xg_away} /></div>
-      )}
-    </div>
+    <article className="border-b-4 border-double border-frame pb-4">
+      <p className="flex flex-wrap items-center gap-x-3 text-chalk-400">
+        <span className="font-display text-xl text-bulb">{m.competition}</span>
+        <span className="italic">{vnDateTime(m.utc_date)}</span>
+        <StatusBadge m={m} />
+      </p>
+      <h1 className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-4xl uppercase sm:text-6xl">
+        <Link href={`/team/${m.home_team_id}`} className="flex items-center gap-3 hover:text-bulb">
+          <Crest src={m.home_crest} name={m.home_team} size={48} />{m.home_team}
+        </Link>
+        <span className="whitespace-nowrap tabular-nums">{score}</span>
+        <Link href={`/team/${m.away_team_id}`} className="flex items-center gap-3 hover:text-bulb">
+          {m.away_team}<Crest src={m.away_crest} name={m.away_team} size={48} />
+        </Link>
+      </h1>
+    </article>
   )
 }

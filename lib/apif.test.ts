@@ -49,3 +49,23 @@ test('toDetails: chia đội nhà/khách, ghép thống kê, đổi rating sang 
   assert.equal(d.players?.away[0].goals, 0)
   assert.equal(d.lineups, null)
 })
+
+test('hồ sơ cầu thủ: từ khoá tìm kiếm, ghép theo ngày sinh, sự nghiệp', async () => {
+  const { searchTerm, pickProfile, toCareer } = await import('./apif.ts')
+  assert.equal(searchTerm('Erling Haaland'), 'haaland')
+  assert.equal(searchTerm('Martin Ødegaard'), 'odegaard')
+  assert.equal(searchTerm('Vinícius Júnior'), 'junior')
+  const p = (id: number, name: string, date: string) =>
+    ({ player: { id, name, firstname: null, lastname: null, birth: { date, place: null, country: null }, height: null, weight: null, photo: '' } })
+  const list = [p(1100, 'E. Haaland', '2000-07-21'), p(315448, 'S. Haaland', '1998-01-15')]
+  assert.equal(pickProfile(list, { name: 'Erling Haaland', dob: '2000-07-21' })?.player.id, 1100)
+  assert.equal(pickProfile(list, { name: 'Erling Haaland', dob: '1999-01-01' }), undefined)
+  assert.equal(pickProfile(list, { name: 'Erling Haaland', dob: null }), undefined)
+  const career = toCareer([
+    { team: { name: 'Borussia Dortmund', logo: '' }, seasons: [2021, 2020, 2019] },
+    { team: { name: 'Norway U17', logo: '' }, seasons: [] },
+    { team: { name: 'Manchester City', logo: '' }, seasons: [2026, 2025, 2022] },
+  ])
+  assert.deepEqual(career.map((c) => c.team), ['Manchester City', 'Borussia Dortmund'])
+  assert.deepEqual(career[1].seasons, [2019, 2020, 2021])
+})

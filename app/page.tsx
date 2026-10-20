@@ -1,12 +1,18 @@
 import Link from 'next/link'
 import { connection } from 'next/server'
 import { Suspense } from 'react'
+import { DateBar } from '@/components/datebar'
+import { CompetitionPicker } from '@/components/picker'
+import { RatingBadge } from '@/components/details'
+import { Assist, Ball } from '@/components/icons'
 import { MatchList } from '@/components/live'
-import { COMPETITIONS, VIETNAM_ID, supabase, vnDay } from '@/lib/supabase'
+import { Avatar } from '@/components/ui'
+import type { PlayerRating } from '@/lib/apif'
+import { COMPETITIONS, VIETNAM_ID, activeCompetitions, supabase, vnDay, type Match } from '@/lib/supabase'
 
 export default function Home({ searchParams }: PageProps<'/'>) {
   return (
-    <Suspense fallback={<p className="text-zinc-500">Đang tải lịch thi đấu…</p>}>
+    <Suspense fallback={<p className="text-chalk-500">Đang tải lịch thi đấu…</p>}>
       <Scores searchParams={searchParams} />
     </Suspense>
   )
@@ -15,8 +21,9 @@ export default function Home({ searchParams }: PageProps<'/'>) {
 async function Scores({ searchParams }: Pick<PageProps<'/'>, 'searchParams'>) {
   const sp = await searchParams
   await connection() // dùng giờ hiện tại để chọn "hôm nay" → chỉ render lúc có request
+  const today = vnDay(new Date())
   const raw = typeof sp.date === 'string' ? sp.date : ''
-  const date = /^\d{4}-\d{2}-\d{2}$/.test(raw) && !isNaN(Date.parse(raw)) ? raw : vnDay(new Date())
+  const date = /^\d{4}-\d{2}-\d{2}$/.test(raw) && !isNaN(Date.parse(raw)) ? raw : today
   const c = typeof sp.c === 'string' && COMPETITIONS.some(([code]) => code === sp.c) ? sp.c : ''
 
   let query = supabase.from('matches').select('*').order('utc_date')
@@ -28,45 +35,68 @@ async function Scores({ searchParams }: Pick<PageProps<'/'>, 'searchParams'>) {
     query = query.gte('utc_date', start.toISOString()).lt('utc_date', new Date(+start + 864e5).toISOString())
     if (c) query = query.eq('competition_code', c)
   }
-  const { data, error } = await query
+  const [{ data, error }, active] = await Promise.all([query.returns<Match[]>(), activeCompetitions()])
   if (error) throw error
+  // Giải đang chọn vẫn hiện trong bộ lọc dù đã hết mùa
+  const filters = c && !active.some(([code]) => code === c) ? [...active, COMPETITIONS.find(([code]) => code === c)!] : active
 
-  const shift = (n: number) => new Date(Date.parse(date) + n * 864e5).toISOString().slice(0, 10)
-  const href = (p: { date?: string; c?: string }) => {
-    const q = new URLSearchParams({ ...(c && { c }), date, ...p })
-    if (!q.get('c')) q.delete('c')
-    return `/?${q}`
-  }
-  const chip = (active: boolean) =>
-    `shrink-0 rounded-full border px-3 py-1 text-sm ${active ? 'border-brand-400 bg-brand-400 text-navy-950 font-semibold' : 'border-white/15 text-zinc-300 hover:border-white/40'}`
+  const stars = await bestPlayers(data)
+  const filterHref = (code: string) => `/?${new URLSearchParams({ ...(code && { c: code }), ...(date !== today && { date }) })}`
 
   return (
     <div className="space-y-4">
-      <div className="flex gap-2 overflow-x-auto pb-1">
-        <Link href={href({ c: '' })} className={chip(!c)}>Tất cả</Link>
-        {COMPETITIONS.map(([code, label]) => (
-          <Link key={code} href={href({ c: code })} className={chip(c === code)}>{label}</Link>
-        ))}
+      {/* Thanh công cụ: lọc giải (chỉ giải đang diễn ra) + dải ngày */}
+      <div className="flex flex-col gap-2 border-b border-frame pb-2 lg:flex-row lg:items-center lg:justify-between">
+        <CompetitionPicker items={filters} current={c} href={filterHref} />
+        {c !== 'VN' && <div className="shrink-0 self-start border border-frame xl:self-auto"><DateBar date={date} today={today} c={c} /></div>}
       </div>
 
-      {c !== 'VN' && (
-        <div className="flex items-center justify-between gap-2">
-          <Link href={href({ date: shift(-1) })} className="rounded-lg px-3 py-2 hover:bg-white/10" aria-label="Ngày trước">‹</Link>
-          <form className="flex items-center gap-2">
-            {c && <input type="hidden" name="c" value={c} />}
-            <input type="date" name="date" defaultValue={date} className="rounded-lg border border-white/15 bg-navy-900 px-3 py-1.5 text-sm" aria-label="Chọn ngày" />
-            <button className="rounded-lg bg-white/10 px-3 py-1.5 text-sm hover:bg-white/20">Xem</button>
-            {date !== vnDay(new Date()) && <Link href={href({ date: vnDay(new Date()) })} className="text-sm text-brand-400">Hôm nay</Link>}
-          </form>
-          <Link href={href({ date: shift(1) })} className="rounded-lg px-3 py-2 hover:bg-white/10" aria-label="Ngày sau">›</Link>
-        </div>
+      {stars.length > 0 && (
+        <section aria-labelledby="stars" className="flex flex-wrap items-center gap-x-6 gap-y-2 border-b border-frame pb-3">
+          <h2 id="stars" className="text-xl">Hay nhất ngày</h2>
+          {stars.map((s) => (
+            <Link key={s.id} href={`/match/${s.matchId}`} className="flex items-center gap-2 hover:text-bulb">
+              <Avatar src={`https://media.api-sports.io/football/players/${s.id}.png`} name={s.name} size={36} />
+              <span className="leading-tight">
+                <span className="block font-semibold">{s.name}</span>
+                <span className="flex items-center gap-1 text-sm italic text-chalk-400">
+                  {s.team}
+                  {Array.from({ length: s.goals }, (_, i) => <Ball key={'g' + i} className="text-chalk-100" />)}
+                  {Array.from({ length: s.assists }, (_, i) => <Assist key={'a' + i} className="text-chalk-100" />)}
+                </span>
+              </span>
+              <RatingBadge r={s.rating} big />
+            </Link>
+          ))}
+        </section>
       )}
 
+      <p className="text-sm italic text-chalk-400">Tỉ số in nghiêng màu đỏ ở cuối dòng là dự đoán trước trận.</p>
       {data.length ? (
         <MatchList key={`${c}-${date}`} initial={data} grouped={c !== 'VN'} />
       ) : (
-        <p className="rounded-xl border border-dashed border-white/10 p-8 text-center text-zinc-500">Không có trận đấu nào.</p>
+        <p className="border border-dashed border-frame p-8 text-center italic text-chalk-400">
+          Không có trận nào{c ? ' của giải này' : ''} trong ngày {date.slice(8)}/{date.slice(5, 7)}. Chọn ngày khác trên dải ngày phía trên.
+        </p>
       )}
     </div>
   )
+}
+
+// 3 cầu thủ điểm cao nhất trong các trận của ngày (từ đội hình + điểm đã đồng bộ)
+async function bestPlayers(matches: Match[]) {
+  if (!matches.length) return []
+  const { data } = await supabase.from('match_details').select('match_id, players')
+    .in('match_id', matches.map((m) => m.id)).not('players', 'is', null)
+    .returns<{ match_id: number; players: { home: PlayerRating[]; away: PlayerRating[] } }[]>()
+  return (data ?? [])
+    .flatMap((d) => {
+      const m = matches.find((x) => x.id === d.match_id)!
+      return (['home', 'away'] as const).flatMap((side) => d.players[side].map((p) => ({
+        ...p, matchId: d.match_id, team: side === 'home' ? m.home_team : m.away_team,
+      })))
+    })
+    .filter((p) => p.rating)
+    .sort((a, b) => b.rating! - a.rating!)
+    .slice(0, 3)
 }

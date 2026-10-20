@@ -1,19 +1,28 @@
-import { createClient } from '@supabase/supabase-js'
 import webpush from 'web-push'
 import { findFixture, toDetails, type ApifFixture } from '@/lib/apif'
+import { admin, apif, ensureProfile } from '@/lib/apif-api'
 import { LIVE } from '@/lib/supabase'
 
 // Đồng bộ dữ liệu. Gọi bằng cron với header `Authorization: Bearer $CRON_SECRET`:
 //   /api/sync                    tỉ số các trận hôm qua → ngày mai (football-data, 1 request) — chạy mỗi phút
 //   /api/sync?competition=PL     cả mùa + đội hình + vua phá lưới + bảng xếp hạng của 1 giải (football-data, 4 request) — mỗi ngày
-//   /api/sync?source=tsdb        C2, C3, ĐT Việt Nam (TheSportsDB) — mỗi 5–15 phút
+//   /api/sync?source=standings   bảng xếp hạng các giải đang diễn ra (football-data, 1 request/giải) — mỗi giờ
+//   /api/sync?source=tsdb        C2, C3, MLS, Saudi Pro League, cúp Anh & Tây Ban Nha, ĐT Việt Nam (TheSportsDB) — mỗi 5–15 phút
 //   /api/sync?source=details     đội hình ra sân, diễn biến, thống kê, điểm cầu thủ (API-Football) — mỗi 1–5 phút;
 //                                không gọi API nếu không có trận nào đang/sắp/vừa đá
+//   /api/sync?source=profiles    ảnh + hồ sơ cho cầu thủ ghi nhiều bàn chưa có (API-Football, 1 request/cầu thủ) — mỗi giờ
 
 const FD = 'https://api.football-data.org/v4'
 const TSDB = `https://www.thesportsdb.com/api/v1/json/${process.env.THESPORTSDB_KEY || '123'}`
-// TheSportsDB league id → mã giải hiển thị. 4481 = Europa League, 5071 = Conference League
-const TSDB_LEAGUES: Record<string, string> = { 4481: 'EL', [process.env.TSDB_CONFERENCE_ID || '5071']: 'UECL' }
+// TheSportsDB league id → mã giải hiển thị. 4481 = Europa League, 5071 = Conference League, 4346 = MLS, 4668 = Saudi Pro League
+const TSDB_LEAGUES: Record<string, string> = { 4481: 'EL', [process.env.TSDB_CONFERENCE_ID || '5071']: 'UECL', 4346: 'MLS', 4668: 'SPL',
+  4482: 'FAC', 4570: 'EFL', 4571: 'CS', 4483: 'CDR', 4511: 'SCE', // FA Cup, Cúp Liên đoàn, Siêu cúp Anh, Copa del Rey, Siêu cúp TBN
+}
+// Tên hiển thị gọn thay cho tên dài của TheSportsDB ("American Major League Soccer", "Saudi-Arabian Pro League")
+const TSDB_NAMES: Record<string, string> = {
+  MLS: 'Major League Soccer', SPL: 'Saudi Pro League', FAC: 'FA Cup', EFL: 'Carabao Cup', CS: 'Community Shield',
+  CDR: 'Copa del Rey', SCE: 'Supercopa de España',
+}
 const TSDB_TEAMS = ['140161'] // ĐT Việt Nam
 
 type Row = Record<string, unknown>
@@ -23,13 +32,14 @@ type FdMatch = {
   competition: { code: string; name: string }
   homeTeam: FdTeam; awayTeam: FdTeam
   score: { fullTime: { home: number | null; away: number | null } }
+  matchday: number | null
 }
 type FdPerson = { id: number; name: string; position?: string; section?: string; dateOfBirth?: string; nationality?: string }
 type TsdbEvent = {
   idEvent: string; strTimestamp: string; idLeague: string; strLeague: string; strStatus: string | null
   idHomeTeam: string; idAwayTeam: string; strHomeTeam: string; strAwayTeam: string
   strHomeTeamBadge: string | null; strAwayTeamBadge: string | null
-  intHomeScore: string | null; intAwayScore: string | null
+  intHomeScore: string | null; intAwayScore: string | null; intRound: string | null
   idAPIfootball: string | null
 }
 
@@ -39,10 +49,6 @@ const TSDB_STATUS: Record<string, string> = {
   PEN: 'FINISHED', 'Match Finished': 'FINISHED', PST: 'POSTPONED', CANC: 'CANCELLED', ABD: 'SUSPENDED',
 }
 
-const admin = () =>
-  createClient(process.env.NEXT_PUBLIC_SUPABASE_URL!, process.env.SUPABASE_SECRET_KEY!, {
-    auth: { persistSession: false },
-  })
 type Admin = ReturnType<typeof admin>
 
 async function getJson<T>(url: string, headers?: HeadersInit): Promise<T> {
@@ -79,6 +85,7 @@ function fdRows(matches: FdMatch[]) {
       away_crest: m.awayTeam.crest ?? null,
       home_score: m.score.fullTime.home,
       away_score: m.score.fullTime.away,
+      matchday: m.matchday,
     })),
   }
 }
@@ -94,7 +101,7 @@ function tsdbRows(events: TsdbEvent[]) {
     ]),
     matches: events.map((e) => ({
       id: -Number(e.idEvent),
-      competition: e.strLeague,
+      competition: TSDB_NAMES[TSDB_LEAGUES[e.idLeague]] ?? e.strLeague,
       competition_code: TSDB_LEAGUES[e.idLeague] ?? `TSDB${e.idLeague}`,
       utc_date: e.strTimestamp.endsWith('Z') ? e.strTimestamp : `${e.strTimestamp}Z`,
       status: TSDB_STATUS[e.strStatus ?? ''] ?? (num(e.intHomeScore) === null ? 'TIMED' : 'FINISHED'),
@@ -106,6 +113,8 @@ function tsdbRows(events: TsdbEvent[]) {
       away_crest: e.strAwayTeamBadge,
       home_score: num(e.intHomeScore),
       away_score: num(e.intAwayScore),
+      // Cúp ghi vòng theo mã riêng (128 = vòng 1/64, 200 = chung kết…) → chỉ nhận số vòng thường
+      matchday: (num(e.intRound) ?? 99) < 60 ? num(e.intRound) : null,
       apif_id: num(e.idAPIfootball), // TheSportsDB cho sẵn id API-Football → khỏi phải ghép theo tên
     })),
   }
@@ -146,6 +155,13 @@ async function syncCompetition(db: Admin, code: string) {
     goals: s.goals, assists: s.assists ?? 0,
   })))
 
+  await syncStandings(db, code)
+  return rows.matches.length
+}
+
+// Bảng xếp hạng 1 giải (1 request) — chạy riêng mỗi giờ bằng ?source=standings
+const FD_TABLES = ['PL', 'PD', 'SA', 'BL1', 'FL1', 'CL', 'WC']
+async function syncStandings(db: Admin, code: string) {
   type FdStanding = { position: number; team: FdTeam & { id: number }; playedGames: number; won: number; draw: number; lost: number; points: number; goalsFor: number; goalsAgainst: number }
   const { standings } = await fd<{ standings: { type: string; group: string | null; table: FdStanding[] }[] }>(`/competitions/${code}/standings`)
   const tables = standings.filter((s) => s.type === 'TOTAL')
@@ -158,7 +174,17 @@ async function syncCompetition(db: Admin, code: string) {
     played: r.playedGames, won: r.won, draw: r.draw, lost: r.lost,
     goals_for: r.goalsFor, goals_against: r.goalsAgainst, points: r.points,
   })), ['competition_code', 'group_name', 'team_id'])
-  return rows.matches.length
+  return ranked.length
+}
+
+// Chỉ giải đang có trận trong ±30 ngày (World Cup đã xong thì bỏ qua), lần lượt để không vượt 10 request/phút
+async function syncAllStandings(db: Admin) {
+  const since = new Date(Date.now() - 30 * 864e5).toISOString(), until = new Date(Date.now() + 30 * 864e5).toISOString()
+  const { data } = await db.from('matches').select('competition_code').in('competition_code', FD_TABLES).gte('utc_date', since).lte('utc_date', until)
+  const active = FD_TABLES.filter((c) => data?.some((m) => m.competition_code === c))
+  let rows = 0
+  for (const c of active) rows += await syncStandings(db, c)
+  return rows
 }
 
 async function syncTsdb(db: Admin) {
@@ -166,24 +192,24 @@ async function syncTsdb(db: Admin) {
     ...Object.keys(TSDB_LEAGUES).flatMap((id) => [`/eventsnextleague.php?id=${id}`, `/eventspastleague.php?id=${id}`]),
     ...TSDB_TEAMS.flatMap((id) => [`/eventsnext.php?id=${id}`, `/eventslast.php?id=${id}`]),
   ]
-  const results = await Promise.all(
-    urls.map((u) => getJson<{ events?: TsdbEvent[] | null; results?: TsdbEvent[] | null }>(TSDB + u)),
-  )
-  const events = results.flatMap((r) => r.events ?? r.results ?? []).filter((e) => e.idHomeTeam && e.idAwayTeam)
+  // Gọi lần lượt (key miễn phí bị chặn 429 nếu bắn nhiều request cùng lúc);
+  // một giải lỗi không làm hỏng cả lần đồng bộ
+  const events: TsdbEvent[] = []
+  let failed = 0
+  for (const u of urls) {
+    try {
+      const r = await getJson<{ events?: TsdbEvent[] | null; results?: TsdbEvent[] | null }>(TSDB + u)
+      events.push(...(r.events ?? r.results ?? []).filter((e) => e.idHomeTeam && e.idAwayTeam))
+    } catch (e) {
+      failed++
+      console.error('[sync tsdb]', (e as Error).message)
+    }
+  }
+  if (failed === urls.length) throw new Error('TheSportsDB: mọi request đều lỗi (có thể đang bị giới hạn, thử lại sau)')
   const rows = tsdbRows(events)
   await upsert(db, 'teams', rows.teams)
   await upsert(db, 'matches', rows.matches)
   return rows.matches.length
-}
-
-async function apif<T>(path: string): Promise<T[]> {
-  const key = process.env.APIFOOTBALL_KEY
-  if (!key) throw new Error('Chưa cấu hình APIFOOTBALL_KEY')
-  const r = await getJson<{ errors: Record<string, string> | string[]; response: T[] }>(
-    `https://v3.football.api-sports.io${path}`, { 'x-apisports-key': key })
-  const errors = Object.values(r.errors ?? {})
-  if (errors.length) throw new Error(`API-Football: ${errors.join('; ')}`) // vd. hết quota, gói không có mùa giải này
-  return r.response
 }
 
 async function syncDetails(db: Admin) {
@@ -245,6 +271,17 @@ async function syncDetails(db: Admin) {
   return synced
 }
 
+// Tải trước ảnh + hồ sơ cho cầu thủ ghi nhiều bàn nhất chưa có hồ sơ (1 request/cầu thủ)
+async function syncProfiles(db: Admin) {
+  const { data: done } = await db.from('player_profiles').select('player_id')
+  const skip = new Set((done ?? []).map((r) => r.player_id))
+  const { data: top } = await db.from('players').select('id, name, date_of_birth')
+    .not('date_of_birth', 'is', null).order('goals', { ascending: false }).limit(300)
+  const todo = (top ?? []).filter((p) => !skip.has(p.id)).slice(0, Number(process.env.APIFOOTBALL_MAX_PER_RUN) || 5)
+  for (const p of todo) await ensureProfile(p, false)
+  return todo.length
+}
+
 // Gửi Web Push cho các thông báo mà trigger notify_match_change vừa tạo
 async function pushPending(db: Admin) {
   const { data: pending } = await db.from('notifications').select('id, user_id, match_id, title, body').eq('pushed', false).limit(500)
@@ -286,6 +323,8 @@ export async function GET(req: Request) {
     const synced = code ? await syncCompetition(db, code)
       : params.get('source') === 'tsdb' ? await syncTsdb(db)
       : params.get('source') === 'details' ? await syncDetails(db)
+      : params.get('source') === 'profiles' ? await syncProfiles(db)
+      : params.get('source') === 'standings' ? await syncAllStandings(db)
       : await syncLive(db)
     const { error } = await db.rpc('refresh_predictions')
     if (error) throw new Error(`refresh_predictions: ${error.message}`)

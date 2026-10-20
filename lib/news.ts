@@ -28,6 +28,12 @@ export const decode = (s: string) =>
 const TRANSFER = /chuyển nhượng|chiêu mộ|gia nhập|ký hợp đồng|bản hợp đồng|cho mượn|tân binh|giải phóng hợp đồng|điều khoản phá vỡ/i
 const isHttp = (u?: string) => !!u && /^https?:\/\//.test(u)
 
+// Lọc bài bóng đá từ feed thể thao chung (VnExpress, Dân Trí)
+const OTHER_SPORT = /quần vợt|tennis|bóng chuyền|cầu lông|bóng rổ|\bNBA\b|golf|\bF1\b|đua xe|MotoGP|quyền anh|boxing|\bUFC\b|\bMMA\b|võ sĩ|võ thuật|cờ vua|điền kinh|bơi lội|kình ngư|pickleball|marathon|billiards|bi-a|bóng bàn|thể hình|SEA Games/i
+const FOOTBALL = /bóng đá|futsal|ghi bàn|bàn thắng|\bCLB\b|\bHLV\b|tiền đạo|tiền vệ|hậu vệ|thủ môn|penalty|phạt đền|thẻ đỏ|việt vị|chuyển nhượng|Ngoại hạng|Premier League|La Liga|Serie A|Bundesliga|Ligue 1|Champions League|Europa League|Conference League|cúp C[123]|V[.-]League|World Cup|AFF|ASEAN Cup|đội tuyển|tuyển Việt Nam|U2[13]|U1[79]|Man Utd|\bMU\b|Man City|Liverpool|Arsenal|Chelsea|Tottenham|Real Madrid|Barca|Barcelona|Bayern|PSG|Juventus|Inter Milan|AC Milan|Messi|Ronaldo|Mbappe|Haaland|King.s Cup|sân bóng|\bMLS\b|Saudi Pro League|Al[- ]Nassr|Al[- ]Hilal|Al[- ]Ittihad|Inter Miami|\bFIFA\b|\bUEFA\b|\bAFC\b|\bVFF\b|LĐBĐ/i
+export const isFootball = (i: Pick<NewsItem, 'title' | 'summary'>) =>
+  FOOTBALL.test(`${i.title} ${i.summary}`) && !OTHER_SPORT.test(i.title)
+
 export function parseRss(xml: string, source: string): NewsItem[] {
   return xml
     .split(/<item[\s>]/)

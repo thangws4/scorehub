@@ -1,22 +1,95 @@
 @import "tailwindcss";
 
-/* Màu lấy từ logo ScoreHub: nền navy + xanh neon của chữ "HUB" */
+/* Nhật báo bóng đá: giấy hồng, mực in, màu spot đỏ — Anton cho măng-sét/headline/tỉ số, Newsreader cho chữ */
 @theme inline {
-  --font-sans: var(--font-inter);
-  --color-brand-300: #b4fd8a;
-  --color-brand-400: #8afb4b;
-  --color-brand-500: #5fd92a;
-  --color-brand-950: #0b3550;
-  --color-navy-800: #163066;
-  --color-navy-900: #0b1f4a;
-  --color-navy-950: #031335;
+  --font-sans: var(--font-newsreader);
+  --font-sign: var(--font-newsreader);
+  --font-display: var(--font-anton);
+
+  /* Tên token giữ từ bản trước để không phải sửa từng trang: board = giấy, chalk = mực */
+  --color-board: #f3d8cc;
+  --color-panel: #f3d8cc;
+  --color-panel-hi: #eac6b8;
+  --color-frame: #2a1f1c;
+  --color-bulb: #b3121e;
+  --color-signal: #c8102e;
+  --color-turf-300: #2e8a57;
+  --color-turf-400: #1f6f43;
+  --color-turf-500: #1f6f43;
+  --color-away-300: #3557a3;
+  --color-away-400: #23407a;
+  --color-away-500: #23407a;
+  --color-chalk-100: #2a1f1c;
+  --color-chalk-200: #3a2d29;
+  --color-chalk-300: #4d3d38;
+  --color-chalk-400: #65524c;
+  --color-chalk-500: #7a6660;
+
+  --radius-sm: 0;
+  --radius-md: 0;
+  --radius-lg: 0;
+  --radius-xl: 0;
+  --radius-2xl: 0;
 }
 
 :root {
-  color-scheme: dark;
+  color-scheme: light;
 }
 
 body {
-  background: radial-gradient(ellipse at top, #0a2552, #031335 60%) fixed;
-  color: #f4f4f5;
+  background: var(--color-board);
+  color: var(--color-chalk-100);
+  font-size: 1.0625rem;
+}
+
+h1, h2, h3 {
+  font-family: var(--font-display);
+  font-weight: 400;
+  letter-spacing: 0.01em;
+  line-height: 1.18; /* đủ chỗ cho dấu tiếng Việt chồng tầng (Quốc, Chạm) */
+}
+
+:focus-visible {
+  outline: 2px solid var(--color-bulb);
+  outline-offset: 2px;
+}
+
+/* Tỉ số in đậm như trang Kết quả */
+.flap {
+  display: inline-flex;
+  font-family: var(--font-display);
+  color: var(--color-chalk-100);
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+}
+.flap.dim {
+  color: var(--color-chalk-500);
+}
+
+/* Lưới chấm in (halftone) cho bài chính trang trận */
+.halftone {
+  background-color: var(--color-panel-hi);
+  background-image: radial-gradient(circle, rgb(42 31 28 / 0.12) 1px, transparent 1.4px);
+  background-size: 6px 6px;
+}
+
+/* Ảnh in kiểu mực trên giấy hồng */
+.print {
+  filter: grayscale(1) contrast(1.15);
+  mix-blend-mode: multiply;
+}
+/* Logo vốn là nét phát sáng màu sáng → đảo sáng tối để nét thành mực đậm trên giấy */
+.print-logo {
+  filter: grayscale(1) invert(1) contrast(1.6);
+  mix-blend-mode: multiply;
+}
+
+@keyframes bulb {
+  50% { opacity: 0.25; }
+}
+.bulb-blink {
+  animation: bulb 1.2s steps(1) infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  .bulb-blink { animation: none; }
 }

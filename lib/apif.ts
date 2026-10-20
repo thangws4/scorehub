@@ -93,3 +93,44 @@ export function toDetails(f: ApifFixture): Details {
     }))),
   }
 }
+
+// ---- Hồ sơ cầu thủ ----
+export type ApifProfile = {
+  player: { id: number; name: string; firstname: string | null; lastname: string | null; birth: { date: string | null; place: string | null; country: string | null }; height: string | null; weight: string | null; photo: string }
+}
+export type ApifPlayerSeason = {
+  statistics: {
+    team: { name: string; logo: string }; league: { name: string; logo: string; country: string }
+    games: { appearences: number | null; lineups: number | null; minutes: number | null; rating: string | null }
+    goals: { total: number | null; assists: number | null }; cards: { yellow: number | null; red: number | null }
+  }[]
+}
+export type SeasonStat = { league: string; logo: string; team: string; apps: number; lineups: number; minutes: number; goals: number; assists: number; yellow: number; red: number; rating: number | null }
+export type CareerStint = { team: string; logo: string; seasons: number[] }
+
+// Từ khoá tìm kiếm: họ, bỏ dấu (API chỉ nhận chữ cái, tối thiểu 3 ký tự)
+export const searchTerm = (name: string) =>
+  name.normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/ø/gi, 'o').replace(/[^a-zA-Z ]/g, ' ').trim().split(/\s+/)
+    .filter((t) => t.length >= 3).at(-1)?.toLowerCase() ?? null
+
+// Chọn đúng người: trùng ngày sinh là bắt buộc (nhiều cầu thủ trùng họ), rồi ưu tiên trùng thêm tên
+export function pickProfile(list: ApifProfile[], who: { name: string; dob: string | null }) {
+  if (!who.dob) return undefined
+  const same = list.filter((p) => p.player.birth.date === who.dob)
+  return same.find((p) => sameTeam([who.name], `${p.player.firstname ?? ''} ${p.player.lastname ?? ''} ${p.player.name}`)) ?? (same.length === 1 ? same[0] : undefined)
+}
+
+export const toSeasonStats = (r: ApifPlayerSeason[]): SeasonStat[] =>
+  r.flatMap((x) => x.statistics)
+    .filter((s) => s.games.appearences)
+    .map((s) => ({
+      league: s.league.name, logo: s.league.logo, team: s.team.name,
+      apps: s.games.appearences ?? 0, lineups: s.games.lineups ?? 0, minutes: s.games.minutes ?? 0,
+      goals: s.goals.total ?? 0, assists: s.goals.assists ?? 0, yellow: s.cards.yellow ?? 0, red: s.cards.red ?? 0,
+      rating: Number(s.games.rating) || null,
+    }))
+    .sort((a, b) => b.apps - a.apps)
+
+export const toCareer = (r: { team: { name: string; logo: string }; seasons: number[] }[]): CareerStint[] =>
+  r.filter((x) => x.seasons.length).map((x) => ({ team: x.team.name, logo: x.team.logo, seasons: [...x.seasons].sort((a, b) => a - b) }))
+    .sort((a, b) => b.seasons.at(-1)! - a.seasons.at(-1)! || b.seasons[0] - a.seasons[0])

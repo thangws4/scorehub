@@ -21,6 +21,7 @@ export type Match = {
   away_score: number | null
   xg_home: number | null
   xg_away: number | null
+  matchday: number | null
 }
 
 export type Team = {
@@ -50,18 +51,34 @@ export const LIVE = ['IN_PLAY', 'PAUSED', 'EXTRA_TIME', 'PENALTY_SHOOTOUT', 'LIV
 // Đội tuyển Việt Nam trên TheSportsDB (id 140161, lưu âm — xem app/api/sync/route.ts)
 export const VIETNAM_ID = -140161
 
-export const COMPETITIONS: [code: string, label: string][] = [
-  ['CL', 'C1'],
-  ['EL', 'C2'],
-  ['UECL', 'C3'],
-  ['WC', 'World Cup'],
-  ['PL', 'Ngoại hạng Anh'],
-  ['PD', 'La Liga'],
-  ['SA', 'Serie A'],
-  ['BL1', 'Bundesliga'],
-  ['FL1', 'Ligue 1'],
-  ['VN', 'ĐT Việt Nam'],
+// Tên chính thức + khu vực (để nhóm trong bộ chọn giải)
+export const COMPETITIONS: [code: string, label: string, region: string][] = [
+  ['CL', 'UEFA Champions League', 'Cúp châu Âu'],
+  ['EL', 'UEFA Europa League', 'Cúp châu Âu'],
+  ['UECL', 'UEFA Conference League', 'Cúp châu Âu'],
+  ['PL', 'Premier League', 'Anh'],
+  ['FAC', 'FA Cup', 'Anh'],
+  ['EFL', 'Carabao Cup', 'Anh'],
+  ['CS', 'Community Shield', 'Anh'],
+  ['PD', 'LaLiga', 'Tây Ban Nha'],
+  ['CDR', 'Copa del Rey', 'Tây Ban Nha'],
+  ['SCE', 'Supercopa de España', 'Tây Ban Nha'],
+  ['SA', 'Serie A', 'Ý'],
+  ['BL1', 'Bundesliga', 'Đức'],
+  ['FL1', 'Ligue 1', 'Pháp'],
+  ['MLS', 'Major League Soccer', 'Giải khác'],
+  ['SPL', 'Saudi Pro League', 'Giải khác'],
+  ['WC', 'FIFA World Cup', 'Đội tuyển quốc gia'],
+  ['VN', 'Đội tuyển Việt Nam', 'Đội tuyển quốc gia'],
 ]
+export const competitionLabel = (code: string) => COMPETITIONS.find(([c]) => c === code)?.[1]
+
+// Chỉ các giải đang diễn ra (có trận gần đây hoặc sắp tới) — xem hàm SQL active_competitions
+export async function activeCompetitions() {
+  const { data } = await supabase.rpc('active_competitions')
+  const active = new Set((data ?? []) as string[])
+  return COMPETITIONS.filter(([c]) => active.has(c))
+}
 
 // Người dùng ẩn danh: tạo khi cần (bấm theo dõi / bật thông báo), lưu phiên trong trình duyệt
 export async function ensureUser() {

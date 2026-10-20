@@ -1,11 +1,12 @@
 import type { Metadata, Viewport } from 'next'
-import Image from 'next/image'
 import Link from 'next/link'
-import { Inter } from 'next/font/google'
-import { NotificationBell } from '@/components/user'
+import { Anton, Newsreader } from 'next/font/google'
+import { Ball, Search } from '@/components/icons'
+import { Dateline, NotificationBell } from '@/components/user'
 import './globals.css'
 
-const inter = Inter({ variable: '--font-inter', subsets: ['latin', 'vietnamese'] })
+const anton = Anton({ variable: '--font-anton', subsets: ['latin', 'vietnamese'], weight: '400' })
+const newsreader = Newsreader({ variable: '--font-newsreader', subsets: ['latin', 'vietnamese'], style: ['normal', 'italic'] })
 
 export const metadata: Metadata = {
   title: { default: 'ScoreHub — Tỉ số trực tiếp & dự đoán', template: '%s · ScoreHub' },
@@ -13,43 +14,58 @@ export const metadata: Metadata = {
   applicationName: 'ScoreHub',
 }
 
-export const viewport: Viewport = { themeColor: '#031335' }
+export const viewport: Viewport = { themeColor: '#f3d8cc' }
 
 const NAV = [
   ['/', 'Tỉ số'],
-  ['/standings', 'BXH'],
-  ['/news', 'Tin tức'],
-  ['/news?tab=transfer', 'Chuyển nhượng'],
+  ['/standings', 'Bảng xếp hạng'],
+  ['/news', 'Tin tức & chuyển nhượng'],
   ['/players', 'Cầu thủ'],
   ['/favorites', 'Yêu thích'],
 ]
 
 export default function RootLayout({ children }: LayoutProps<'/'>) {
   return (
-    <html lang="vi" className={`${inter.variable} antialiased`}>
+    <html lang="vi" className={`${anton.variable} ${newsreader.variable} antialiased`}>
       <body className="flex min-h-screen flex-col font-sans">
-        <header className="sticky top-0 z-40 border-b border-white/10 bg-navy-950">
-          <nav className="mx-auto flex max-w-3xl items-center gap-1 px-4 py-2">
-            <Link href="/" className="mr-2 flex shrink-0 items-center gap-1.5" aria-label="ScoreHub — trang chủ">
-              <Image src="/logo-mark.png" alt="" width={40} height={40} priority />
-              <span className="hidden text-lg font-black italic tracking-tight sm:inline">
-                SCORE<span className="text-brand-400">HUB</span>
-              </span>
+        <header className="mx-auto w-full max-w-7xl px-4 pt-2">
+          <div className="flex items-center justify-between gap-3 text-sm italic text-chalk-400">
+            <span className="hidden sm:inline"><Dateline /></span>
+            <span className="hidden md:inline">Nhật báo bóng đá trực tuyến</span>
+            <span className="flex items-center gap-2">
+              <form action="/search" role="search" className="flex items-center border-b border-frame not-italic">
+                <input name="q" placeholder="Tìm đội, cầu thủ…" aria-label="Tìm đội, cầu thủ, giải đấu" className="w-32 bg-transparent px-1 py-0.5 sm:w-48" />
+                <button aria-label="Tìm" className="px-1 text-base text-chalk-100 hover:text-bulb"><Search /></button>
+              </form>
+              <NotificationBell />
+            </span>
+          </div>
+          {/* Măng-sét + mục lục: chung một hàng trên màn hình rộng */}
+          <div className="flex flex-col border-y-4 border-double border-frame lg:flex-row lg:items-center lg:justify-between">
+            <Link href="/" className="flex items-center justify-center gap-2.5 py-2 lg:py-1.5" aria-label="ScoreHub — trang chủ">
+              <Ball className="text-4xl sm:text-5xl" />
+              <span className="font-display text-5xl leading-none tracking-tight sm:text-6xl">ScoreHub</span>
             </Link>
-            <div className="flex flex-1 gap-1 overflow-x-auto text-sm">
-              {NAV.map(([href, label]) => (
-                <Link key={href} href={href} className="shrink-0 rounded-full px-3 py-1.5 text-zinc-300 hover:bg-white/10 hover:text-white">
-                  {label}
-                </Link>
-              ))}
-            </div>
-            <NotificationBell />
-          </nav>
+            <nav aria-label="Chuyên mục" className="border-t border-frame lg:border-0">
+              <ul className="flex flex-wrap justify-center py-1 font-semibold">
+                {NAV.map(([href, label]) => (
+                  <li key={href} className="shrink-0 border-frame/40 [&:not(:first-child)]:border-l">
+                    <Link href={href} className="block px-3 py-0.5 hover:text-bulb">{label}</Link>
+                  </li>
+                ))}
+              </ul>
+            </nav>
+          </div>
         </header>
-        <main className="mx-auto w-full max-w-3xl flex-1 px-4 py-6">{children}</main>
-        <footer className="border-t border-white/10 px-4 py-8 text-center text-xs text-zinc-500">
-          <Image src="/logo.png" alt="ScoreHub — Live football & scores" width={220} height={180} className="mx-auto" />
-          <p className="mt-3">Dữ liệu: football-data.org, TheSportsDB · Tin tức: VnExpress, Thanh Niên, Tuổi Trẻ, Dân Trí</p>
+        <main className="mx-auto w-full max-w-7xl flex-1 px-4 py-5">{children}</main>
+        <footer className="mx-auto w-full max-w-7xl px-4 pb-6">
+          <div className="flex flex-col items-center gap-2 border-t-4 border-double border-frame pt-4 text-center text-sm text-chalk-400 sm:flex-row sm:justify-between sm:text-left">
+            <span className="flex items-center gap-2 text-chalk-100">
+              <Ball className="text-2xl" />
+              <span className="font-display text-2xl">ScoreHub</span>
+            </span>
+            <p>Tỉ số: football-data.org, TheSportsDB, API-Football. Tin tức: Thanh Niên, Tuổi Trẻ, VnExpress, Dân Trí</p>
+          </div>
         </footer>
       </body>
     </html>

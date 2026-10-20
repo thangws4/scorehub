@@ -1,6 +1,18 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { parseRss } from './news.ts'
+import { isFootball, parseRss } from './news.ts'
+
+test('chỉ giữ tin bóng đá từ feed thể thao chung', () => {
+  const t = (title: string, summary = '') => isFootball({ title, summary })
+  assert.equal(t('Cầu thủ nhập tịch ghi bàn, CLB Công an TPHCM đánh bại Thể Công Viettel'), true)
+  assert.equal(t('Anthony Gordon: Ở Barca, không thông minh thì khó tồn tại'), true)
+  assert.equal(t('Đội tuyển Indonesia muốn chiêu mộ thêm 8 cầu thủ'), true)
+  assert.equal(t("Thái Lan gặp đối thủ rất yếu, rộng cửa vào chung kết King's Cup"), true)
+  assert.equal(t('UEFA thể hiện quyết tâm ép Chủ tịch FIFA từ chức'), true)
+  assert.equal(t('Svitolina chia tay Monfils sau 5 năm kết hôn', 'Tay vợt số sáu thế giới'), false)
+  assert.equal(t('Kết quả, bảng xếp hạng Giải bóng chuyền nữ quốc gia ngày 19-10'), false)
+  assert.equal(t('Các CLB bóng chuyền tại Việt Nam thành bại khó lường', 'chiêu mộ ngoại binh'), false)
+})
 
 const xml = `<rss><channel>
 <item><title><![CDATA[Giấc mơ của Mbappe c&ograve;n k&eacute;o d&agrave;i?]]></title>
