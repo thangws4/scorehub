@@ -19,8 +19,10 @@ export async function apif<T>(path: string): Promise<T[]> {
   return r.response
 }
 
-// Gói Free chỉ mở thống kê mùa 2022–2024; gói trả phí đặt APIFOOTBALL_STATS_SEASON = mùa hiện tại
+// Phạm vi mùa thống kê lấy được: gói Free chỉ mở 2022–2024.
+// Gói trả phí: APIFOOTBALL_STATS_SEASON = mùa hiện tại, APIFOOTBALL_SEASON_FROM = 2000 để lấy cả sự nghiệp
 export const STATS_SEASON = Number(process.env.APIFOOTBALL_STATS_SEASON) || 2024
+export const SEASON_FROM = Number(process.env.APIFOOTBALL_SEASON_FROM) || 2022
 
 export type Profile = {
   player_id: number; apif_id: number | null; photo: string | null; height: string | null; weight: string | null
@@ -50,12 +52,20 @@ export async function ensureProfile(p: { id: number; name: string; date_of_birth
       row = (await db.from('player_profiles').upsert(basic).select().single<Profile>()).data
     }
     if (detail && row?.apif_id && old(row.detail_at, 7)) {
-      const [teams, season] = await Promise.all([
-        apif<{ team: { name: string; logo: string }; seasons: number[] }>(`/players/teams?player=${row.apif_id}`),
-        apif<ApifPlayerSeason>(`/players?id=${row.apif_id}&season=${STATS_SEASON}`),
-      ])
+      const apifId = row.apif_id
+      const career = toCareer(await apif<{ team: { name: string; logo: string }; seasons: number[] }>(`/players/teams?player=${apifId}`))
+      // Chỉ những mùa cầu thủ có thi đấu, trong phạm vi gói dữ liệu
+      const played = [...new Set(career.flatMap((c) => c.seasons))].filter((y) => y >= SEASON_FROM && y <= STATS_SEASON)
+      // Mùa đã qua không đổi → giữ số liệu cũ (bản lưu cũ chưa ghi số mùa thì tải lại); chỉ tải mùa thiếu + mùa mới nhất
+      const kept = (row.season_stats ?? []).filter((r) => r.season && r.season < STATS_SEASON)
+      const keptSeasons = new Set(kept.map((r) => r.season))
+      const fetchSeasons = played.filter((y) => y === STATS_SEASON || !keptSeasons.has(y))
+      const fresh = (await Promise.all(fetchSeasons.map(async (y) =>
+        toSeasonStats(await apif<ApifPlayerSeason>(`/players?id=${apifId}&season=${y}`), y)))).flat()
+      const stats = [...kept.filter((r) => !fetchSeasons.includes(r.season)), ...fresh]
+        .sort((a, b) => b.season - a.season || b.apps - a.apps)
       row = (await db.from('player_profiles').update({
-        career: toCareer(teams), season: STATS_SEASON, season_stats: toSeasonStats(season), detail_at: new Date().toISOString(),
+        career, season: STATS_SEASON, season_stats: stats, detail_at: new Date().toISOString(),
       }).eq('player_id', p.id).select().single<Profile>()).data
     }
   } catch (e) {

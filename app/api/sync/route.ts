@@ -216,8 +216,10 @@ async function syncDetails(db: Admin) {
   const now = Date.now()
   const iso = (ms: number) => new Date(ms).toISOString()
   const { data: ms, error } = await db.from('matches')
-    .select('id, apif_id, utc_date, status, home_team, away_team, home_team_id, away_team_id, details:match_details(updated_at)')
-    .gte('utc_date', iso(now - 5 * 36e5)).lte('utc_date', iso(now + 36e5))
+    .select('id, apif_id, utc_date, status, competition_code, home_team, away_team, home_team_id, away_team_id, details:match_details(updated_at)')
+    // gói Free chỉ tra được hôm qua → ngày mai: lấy lại cả trận đã đá trong 26 giờ qua chưa có số liệu cuối
+    .gte('utc_date', iso(now - 26 * 36e5)).lte('utc_date', iso(now + 36e5))
+    .or('apif_id.is.null,apif_id.gt.0') // apif_id = 0: đã tra nhưng API-Football không có trận này
   if (error) throw error
   // Cần chi tiết: đang đá; sắp đá ≤ 60' (đã công bố đội hình); đã kết thúc nhưng chưa lấy số liệu cuối
   const kickoff = (m: { utc_date: string }) => Date.parse(m.utc_date)
@@ -231,7 +233,7 @@ async function syncDetails(db: Admin) {
   if (!want.length) return 0 // không tốn request khi không có trận
 
   // Ghép id API-Football cho trận chưa có: 1 request / ngày thi đấu
-  const unmapped = want.filter((m) => !m.apif_id)
+  const unmapped = want.filter((m) => m.apif_id === null)
   if (unmapped.length) {
     const { data: teams } = await db.from('teams').select('id, name')
       .in('id', [...new Set(unmapped.flatMap((m) => [m.home_team_id, m.away_team_id]))])
@@ -240,9 +242,9 @@ async function syncDetails(db: Admin) {
       const fixtures = await apif<ApifFixture>(`/fixtures?date=${day}&timezone=UTC`)
       for (const m of unmapped.filter((x) => iso(kickoff(x)).slice(0, 10) === day)) {
         const f = findFixture({ utc_date: m.utc_date, home: names(m.home_team_id, m.home_team), away: names(m.away_team_id, m.away_team) }, fixtures)
-        if (!f) continue
-        m.apif_id = f.fixture.id
-        await db.from('matches').update({ apif_id: f.fixture.id }).eq('id', m.id)
+        // không thấy → ghi 0 để lần sau khỏi tốn request tra lại
+        m.apif_id = f?.fixture.id ?? 0
+        await db.from('matches').update({ apif_id: m.apif_id }).eq('id', m.id)
       }
     }
   }
@@ -251,8 +253,11 @@ async function syncDetails(db: Admin) {
   const { data: favs } = await db.from('favorites').select('team_id')
     .in('team_id', want.flatMap((m) => [m.home_team_id, m.away_team_id]))
   const fans = (m: (typeof want)[number]) => (favs ?? []).filter((f) => f.team_id === m.home_team_id || f.team_id === m.away_team_id).length
+  // Thứ tự ưu tiên giải (giải không có trong danh sách xếp cuối)
+  const RANK = ['CL', 'PL', 'PD', 'SA', 'BL1', 'FL1', 'EL', 'FAC', 'CDR', 'EFL', 'UECL', 'WC']
+  const rank = (m: (typeof want)[number]) => { const i = RANK.indexOf(m.competition_code); return i < 0 ? RANK.length : i }
   const mapped = want.filter((m) => m.apif_id)
-    .sort((a, b) => Number(LIVE.includes(b.status)) - Number(LIVE.includes(a.status)) || fans(b) - fans(a))
+    .sort((a, b) => Number(LIVE.includes(b.status)) - Number(LIVE.includes(a.status)) || rank(a) - rank(b) || fans(b) - fans(a))
     .slice(0, Number(process.env.APIFOOTBALL_MAX_PER_RUN) || 20)
 
   // Gói Free không cho tham số `ids` → 1 request/trận. Gói trả phí: APIFOOTBALL_BATCH=1 để lấy 20 trận/request

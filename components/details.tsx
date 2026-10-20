@@ -282,36 +282,96 @@ function Stats({ d }: { d: Details }) {
   )
 }
 
+// Chấm điểm + số liệu cá nhân trong trận (bảng cho mỗi đội, cột phụ ẩn trên điện thoại)
+type Row = PlayerRating & { side: Side }
+const LEADERS: [key: keyof PlayerRating, label: string][] = [
+  ['shots', 'Sút nhiều nhất'], ['keyPasses', 'Chuyền quyết định'], ['tackles', 'Tắc bóng'], ['duelsWon', 'Thắng tranh chấp'], ['dribblesOk', 'Rê bóng thành công'], ['saves', 'Cứu thua'],
+]
+const n = (v: number | undefined) => v ?? '—'
+const pair = (ok: number | undefined, all: number | undefined) => (all === undefined ? '—' : `${ok ?? 0}/${all}`)
+
 function Ratings({ d, names }: { d: Details; names: Record<Side, string> }) {
   if (!d.players) return empty('Chưa có điểm cầu thủ.')
-  const all = (['home', 'away'] as const).flatMap((s) => d.players![s].filter((p) => p.minutes).map((p) => ({ ...p, side: s })))
-  const best = all.reduce<(PlayerRating & { side: Side }) | null>((b, p) => ((p.rating ?? 0) > (b?.rating ?? 0) ? p : b), null)
+  const all: Row[] = (['home', 'away'] as const).flatMap((s) => d.players![s].filter((p) => p.minutes).map((p) => ({ ...p, side: s })))
+  const best = all.reduce<Row | null>((b, p) => ((p.rating ?? 0) > (b?.rating ?? 0) ? p : b), null)
+  const detailed = all.some((p) => p.shots !== undefined) // trận đồng bộ trước bản này chưa có số liệu chi tiết
+  const leaders = detailed
+    ? LEADERS.map(([key, label]) => {
+        const top = all.reduce<Row | null>((b, p) => (((p[key] as number) ?? 0) > ((b?.[key] as number) ?? 0) ? p : b), null)
+        return top && (top[key] as number) > 0 ? { label, p: top, v: top[key] as number } : null
+      }).filter((x) => x !== null)
+    : []
+  const th = 'px-1.5 py-1 text-right font-normal'
+  const td = 'px-1.5 text-right'
+
   return (
-    <div className="space-y-4">
+    <div className="space-y-5">
       {best?.rating && (
-        <p className="rounded-xl bg-turf-400/10 px-4 py-3 text-sm">
-          <I.Star filled className="mr-1 inline align-[-2px] text-bulb" /> Cầu thủ hay nhất: <b>{best.name}</b> ({names[best.side]}) <RatingBadge r={best.rating} big />
+        <p className="border-l-4 border-bulb bg-panel-hi px-4 py-2">
+          <I.Star filled className="mr-1 inline align-[-2px] text-bulb" /> Cầu thủ hay nhất trận: <b>{best.name}</b> ({names[best.side]}) <RatingBadge r={best.rating} big />
         </p>
       )}
-      <div className="grid gap-4 sm:grid-cols-2">
-        {(['home', 'away'] as const).map((s) => (
-          <div key={s}>
-            <p className="mb-2 text-sm font-semibold">{names[s]}</p>
-            <ul className="divide-y divide-frame/25 text-sm">
-              {d.players![s].filter((p) => p.minutes).sort((a, b) => (b.rating ?? 0) - (a.rating ?? 0)).map((p) => (
-                <li key={p.id} className="flex items-center justify-between gap-2 py-1.5">
-                  <span className="min-w-0 truncate">
-                    <span className="inline-block w-6 text-chalk-500">{p.number}</span>
-                    {p.name}
-                    <span className="ml-1.5 inline-flex items-center gap-0.5 align-[-2px] text-sm" aria-hidden>{Array.from({ length: p.goals }, (_, i) => <I.Ball key={'g' + i} />)}{Array.from({ length: p.assists }, (_, i) => <I.Assist key={'a' + i} />)}{p.yellow > 0 && <I.Card />}{p.red > 0 && <I.Card red />}</span>
+      {leaders.length > 0 && (
+        <dl className="grid grid-cols-2 gap-x-4 gap-y-2 sm:grid-cols-3">
+          {leaders.map((l) => (
+            <div key={l.label} className="border-t border-frame pt-1">
+              <dt className="text-xs italic text-chalk-400">{l.label}</dt>
+              <dd className="flex items-baseline justify-between gap-2">
+                <span className="truncate font-semibold">{l.p.name.split(' ').at(-1)}</span>
+                <span className="font-display text-xl">{l.v}</span>
+              </dd>
+            </div>
+          ))}
+        </dl>
+      )}
+      {(['home', 'away'] as const).map((s) => (
+        <table key={s} className="w-full text-sm tabular-nums">
+          <caption className="mb-1 text-left font-display text-xl">{names[s]}</caption>
+          <thead className="border-y-2 border-frame text-xs italic text-chalk-400">
+            <tr>
+              <th className="py-1 text-left font-normal">Cầu thủ</th>
+              <th className={`${th} hidden sm:table-cell`}>Phút</th>
+              <th className={`${th} w-11`} title="Sút trúng đích / tổng cú sút">Sút</th>
+              <th className={`${th} w-16`} title="Chuyền chính xác / tổng đường chuyền">Chuyền</th>
+              <th className={`${th} hidden md:table-cell`} title="Đường chuyền tạo cơ hội">CQĐ</th>
+              <th className={`${th} hidden md:table-cell`} title="Tắc bóng / cắt bóng">Tắc/Cắt</th>
+              <th className={`${th} hidden lg:table-cell`} title="Tranh chấp thắng / tổng">Tr.chấp</th>
+              <th className={`${th} hidden lg:table-cell`} title="Rê bóng thành công / số lần">Rê bóng</th>
+              <th className={`${th} hidden md:table-cell`} title="Cứu thua">Cứu</th>
+              <th className={`${th} w-12`}>Điểm</th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-frame/25">
+            {d.players![s].filter((p) => p.minutes).sort((a, b) => (b.rating ?? 0) - (a.rating ?? 0)).map((p) => (
+              <tr key={p.id}>
+                <td className="max-w-0 py-1.5 sm:max-w-none">
+                  <span className="flex min-w-0 items-center gap-1">
+                    <span className="w-5 shrink-0 text-chalk-500 sm:w-6">{p.number}</span>
+                    {/* điện thoại: chỉ họ để không bị cắt cụt */}
+                    <span className="truncate sm:hidden">{p.name.split(' ').at(-1)}</span>
+                    <span className="hidden truncate sm:inline">{p.name}</span>
+                    <span className="inline-flex shrink-0 items-center gap-0.5" aria-hidden>
+                      {Array.from({ length: p.goals }, (_, i) => <I.Ball key={'g' + i} />)}
+                      {Array.from({ length: p.assists }, (_, i) => <I.Assist key={'a' + i} />)}
+                      {p.yellow > 0 && <I.Card />}{p.red > 0 && <I.Card red />}
+                    </span>
                   </span>
-                  <span className="flex shrink-0 items-center gap-2 text-xs text-chalk-500">{p.minutes}&apos; <RatingBadge r={p.rating} big /></span>
-                </li>
-              ))}
-            </ul>
-          </div>
-        ))}
-      </div>
+                </td>
+                <td className={`${td} hidden text-chalk-400 sm:table-cell`}>{p.minutes}&apos;</td>
+                <td className={td}>{pair(p.shotsOn, p.shots)}</td>
+                <td className={td}>{pair(p.passesOk, p.passes)}</td>
+                <td className={`${td} hidden md:table-cell`}>{n(p.keyPasses)}</td>
+                <td className={`${td} hidden md:table-cell`}>{p.tackles === undefined ? '—' : `${p.tackles}/${p.interceptions ?? 0}`}</td>
+                <td className={`${td} hidden lg:table-cell`}>{pair(p.duelsWon, p.duels)}</td>
+                <td className={`${td} hidden lg:table-cell`}>{pair(p.dribblesOk, p.dribbles)}</td>
+                <td className={`${td} hidden md:table-cell`}>{p.pos === 'G' ? n(p.saves) : ''}</td>
+                <td className="pl-1.5 text-right"><RatingBadge r={p.rating} big /></td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      ))}
+      {!detailed && <p className="text-sm italic text-chalk-400">Trận này được đồng bộ trước khi có số liệu chi tiết; số liệu sẽ đầy đủ ở các trận đồng bộ từ nay.</p>}
     </div>
   )
 }

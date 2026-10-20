@@ -10,7 +10,8 @@ Tỉ số bóng đá trực tiếp + dự đoán tỉ số, viết bằng **Next
 | Yêu thích | Theo dõi đội bằng tài khoản ẩn danh (không cần đăng ký) |
 | Thông báo | Trigger `notify_match_change` tạo thông báo (bắt đầu, bàn thắng, hết hiệp 1, kết thúc) → toast realtime + **Web Push** khi đã đóng tab |
 | Tin tức / chuyển nhượng | RSS VnExpress, Thanh Niên, Tuổi Trẻ, Dân Trí (cache vài phút); lọc chuyển nhượng theo từ khoá |
-| Cầu thủ | Ảnh, hồ sơ, thống kê mùa theo giải, các trận có số liệu cá nhân, sự nghiệp (API-Football); vua phá lưới, tìm kiếm |
+| Cầu thủ | Ảnh, hồ sơ, thống kê sự nghiệp theo mùa và giải (tổng mùa, tổng sự nghiệp, điểm TB có trọng số), các trận có số liệu cá nhân, các CLB đã khoác áo (API-Football) |
+| Số liệu trận | Chấm điểm + sút, chuyền, chuyền quyết định, tắc/cắt bóng, tranh chấp, rê bóng, cứu thua của từng cầu thủ; người dẫn đầu từng chỉ số |
 | Giải đấu | Trang giải: lịch theo vòng, BXH, vua phá lưới, đội hình tiêu biểu của vòng; bộ chọn giải nhóm theo khu vực, chỉ hiện giải đang diễn ra |
 | Tìm kiếm, bình chọn | Tìm đội/cầu thủ/giải không cần dấu (`search_all` + unaccent); bình chọn "Ai sẽ thắng?" 1 phiếu/người (RLS) |
 | Bảng xếp hạng | football-data `/standings` (5 giải VĐQG, C1, các bảng World Cup) + phong độ 5 trận tính từ kết quả |

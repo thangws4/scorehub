@@ -69,3 +69,14 @@ test('hồ sơ cầu thủ: từ khoá tìm kiếm, ghép theo ngày sinh, sự 
   assert.deepEqual(career.map((c) => c.team), ['Manchester City', 'Borussia Dortmund'])
   assert.deepEqual(career[1].seasons, [2019, 2020, 2021])
 })
+
+test('cộng dồn sự nghiệp: điểm trung bình có trọng số theo số trận', async () => {
+  const { totals } = await import('./apif.ts')
+  const row = (apps: number, goals: number, rating: number | null) =>
+    ({ season: 2024, league: '', logo: '', team: '', apps, lineups: apps, minutes: apps * 90, goals, assists: 0, yellow: 0, red: 0, rating })
+  const t = totals([row(30, 20, 7.5), row(10, 2, 6.5), row(3, 1, null)])
+  assert.equal(t.apps, 43)
+  assert.equal(t.goals, 23)
+  assert.equal(t.rating, 7.25) // (30×7.5 + 10×6.5) / 40, bỏ 3 trận không có điểm
+  assert.equal(totals([]).rating, null)
+})

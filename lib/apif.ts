@@ -16,7 +16,14 @@ export type ApifFixture = {
     team: ApifTeam
     players: {
       player: { id: number; name: string }
-      statistics: { games: { minutes: number | null; number: number; position: string; rating: string | null; substitute: boolean }; goals: { total: number | null; assists: number | null }; cards: { yellow: number; red: number } }[]
+      statistics: {
+        games: { minutes: number | null; number: number; position: string; rating: string | null; substitute: boolean }
+        goals: { total: number | null; assists: number | null; saves?: number | null }; cards: { yellow: number; red: number }
+        offsides?: number | null; shots?: { total: number | null; on: number | null }
+        passes?: { total: number | null; key: number | null; accuracy: string | number | null } // accuracy = SỐ đường chuyền đúng
+        tackles?: { total: number | null; interceptions: number | null }; duels?: { total: number | null; won: number | null }
+        dribbles?: { attempts: number | null; success: number | null }; fouls?: { drawn: number | null; committed: number | null }
+      }[]
     }[]
   }[]
 }
@@ -49,6 +56,10 @@ export type Lineup = {
 export type PlayerRating = {
   id: number; name: string; number: number; pos: string; rating: number | null
   minutes: number | null; goals: number; assists: number; yellow: number; red: number; sub: boolean
+  // Số liệu chi tiết trong trận (có từ khi đồng bộ bản mới; trận cũ có thể thiếu)
+  shots?: number; shotsOn?: number; passes?: number; passesOk?: number; keyPasses?: number
+  tackles?: number; interceptions?: number; duels?: number; duelsWon?: number
+  dribbles?: number; dribblesOk?: number; saves?: number; foulsDrawn?: number; foulsCommitted?: number; offsides?: number
 }
 export type Details = {
   elapsed: number | null
@@ -90,6 +101,10 @@ export function toDetails(f: ApifFixture): Details {
       id: player.id, name: player.name, number: s.games.number, pos: s.games.position,
       rating: Number(s.games.rating) || null, minutes: s.games.minutes, // dự bị không vào sân: API trả "0"
       goals: s.goals.total ?? 0, assists: s.goals.assists ?? 0, yellow: s.cards.yellow, red: s.cards.red, sub: s.games.substitute,
+      shots: s.shots?.total ?? 0, shotsOn: s.shots?.on ?? 0, passes: s.passes?.total ?? 0, passesOk: Number(s.passes?.accuracy) || 0,
+      keyPasses: s.passes?.key ?? 0, tackles: s.tackles?.total ?? 0, interceptions: s.tackles?.interceptions ?? 0,
+      duels: s.duels?.total ?? 0, duelsWon: s.duels?.won ?? 0, dribbles: s.dribbles?.attempts ?? 0, dribblesOk: s.dribbles?.success ?? 0,
+      saves: s.goals.saves ?? 0, foulsDrawn: s.fouls?.drawn ?? 0, foulsCommitted: s.fouls?.committed ?? 0, offsides: s.offsides ?? 0,
     }))),
   }
 }
@@ -105,7 +120,7 @@ export type ApifPlayerSeason = {
     goals: { total: number | null; assists: number | null }; cards: { yellow: number | null; red: number | null }
   }[]
 }
-export type SeasonStat = { league: string; logo: string; team: string; apps: number; lineups: number; minutes: number; goals: number; assists: number; yellow: number; red: number; rating: number | null }
+export type SeasonStat = { season: number; league: string; logo: string; team: string; apps: number; lineups: number; minutes: number; goals: number; assists: number; yellow: number; red: number; rating: number | null }
 export type CareerStint = { team: string; logo: string; seasons: number[] }
 
 // Từ khoá tìm kiếm: họ, bỏ dấu (API chỉ nhận chữ cái, tối thiểu 3 ký tự)
@@ -120,11 +135,11 @@ export function pickProfile(list: ApifProfile[], who: { name: string; dob: strin
   return same.find((p) => sameTeam([who.name], `${p.player.firstname ?? ''} ${p.player.lastname ?? ''} ${p.player.name}`)) ?? (same.length === 1 ? same[0] : undefined)
 }
 
-export const toSeasonStats = (r: ApifPlayerSeason[]): SeasonStat[] =>
+export const toSeasonStats = (r: ApifPlayerSeason[], season: number): SeasonStat[] =>
   r.flatMap((x) => x.statistics)
     .filter((s) => s.games.appearences)
     .map((s) => ({
-      league: s.league.name, logo: s.league.logo, team: s.team.name,
+      season, league: s.league.name, logo: s.league.logo, team: s.team.name,
       apps: s.games.appearences ?? 0, lineups: s.games.lineups ?? 0, minutes: s.games.minutes ?? 0,
       goals: s.goals.total ?? 0, assists: s.goals.assists ?? 0, yellow: s.cards.yellow ?? 0, red: s.cards.red ?? 0,
       rating: Number(s.games.rating) || null,
@@ -134,3 +149,13 @@ export const toSeasonStats = (r: ApifPlayerSeason[]): SeasonStat[] =>
 export const toCareer = (r: { team: { name: string; logo: string }; seasons: number[] }[]): CareerStint[] =>
   r.filter((x) => x.seasons.length).map((x) => ({ team: x.team.name, logo: x.team.logo, seasons: [...x.seasons].sort((a, b) => a - b) }))
     .sort((a, b) => b.seasons.at(-1)! - a.seasons.at(-1)! || b.seasons[0] - a.seasons[0])
+
+// Cộng dồn nhiều dòng thống kê (một mùa hoặc cả sự nghiệp); điểm TB có trọng số theo số trận có điểm
+export function totals(rows: SeasonStat[]) {
+  const t = rows.reduce((a, r) => ({
+    apps: a.apps + r.apps, lineups: a.lineups + r.lineups, minutes: a.minutes + r.minutes, goals: a.goals + r.goals,
+    assists: a.assists + r.assists, yellow: a.yellow + r.yellow, red: a.red + r.red,
+    rated: a.rated + (r.rating ? r.apps : 0), ratingSum: a.ratingSum + (r.rating ?? 0) * r.apps,
+  }), { apps: 0, lineups: 0, minutes: 0, goals: 0, assists: 0, yellow: 0, red: 0, rated: 0, ratingSum: 0 })
+  return { ...t, rating: t.rated ? Math.round((t.ratingSum / t.rated) * 100) / 100 : null }
+}

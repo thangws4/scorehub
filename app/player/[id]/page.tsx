@@ -7,7 +7,7 @@ import { Assist, Ball, Card } from '@/components/icons'
 import { MatchList } from '@/components/live'
 import { Crest, age, positionVi } from '@/components/ui'
 import { ensureProfile } from '@/lib/apif-api'
-import type { PlayerRating } from '@/lib/apif'
+import { totals, type PlayerRating } from '@/lib/apif'
 import { supabase, vnDay, type Match, type Player, type Team } from '@/lib/supabase'
 
 export default function PlayerPage({ params }: PageProps<'/player/[id]'>) {
@@ -69,9 +69,13 @@ async function PlayerDetail({ params }: Pick<PageProps<'/player/[id]'>, 'params'
     ['Bàn thắng', <span key="g" className="font-display text-3xl text-bulb">{p.goals}</span>],
     ['Kiến tạo', <span key="a" className="font-display text-3xl">{p.assists}</span>],
   ]
-  const season = profile?.season
-  const stats = profile?.season_stats ?? []
-  const total = stats.reduce((t, s) => ({ apps: t.apps + s.apps, goals: t.goals + s.goals, assists: t.assists + s.assists }), { apps: 0, goals: 0, assists: 0 })
+  // Thống kê sự nghiệp: mỗi mùa (mới → cũ) chia theo giải; bản lưu cũ chưa có số mùa thì gán mùa của hồ sơ
+  const stats = (profile?.season_stats ?? []).map((r) => ({ ...r, season: r.season ?? profile?.season ?? 0 }))
+  const bySeason = (Object.entries(Object.groupBy(stats, (r) => r.season)) as [string, typeof stats][])
+    .sort((a, b) => Number(b[0]) - Number(a[0]))
+  const career = totals(stats)
+  const seasonLabel = (y: number) => `${y}–${String(y + 1).slice(2)}`
+  const span = bySeason.length ? `${seasonLabel(Number(bySeason.at(-1)![0]))} đến ${seasonLabel(Number(bySeason[0][0]))}` : ''
 
   return (
     <div className="space-y-6">
@@ -101,41 +105,72 @@ async function PlayerDetail({ params }: Pick<PageProps<'/player/[id]'>, 'params'
       <div className="grid gap-8 lg:grid-cols-[minmax(0,1fr)_22rem]">
         <div className="space-y-8">
           <section>
-            <h2 className="mb-2 text-2xl">{season ? `Mùa ${season}–${String(season + 1).slice(2)}` : 'Thống kê mùa giải'}</h2>
+            <h2 className="text-2xl">Thống kê sự nghiệp</h2>
             {stats.length ? (
-              <div className="overflow-x-auto">
+              <>
+                <p className="mb-2 text-sm italic text-chalk-400">Các mùa {span} (phạm vi của gói dữ liệu thống kê hiện tại).</p>
+                {/* Dải tổng kết như hộp số liệu trên báo */}
+                <dl className="mb-4 grid grid-cols-3 border-y-2 border-frame py-2 text-center sm:grid-cols-6">
+                  {([
+                    ['Trận', career.apps], ['Bàn', career.goals], ['Kiến tạo', career.assists],
+                    ['Phút', career.minutes.toLocaleString('vi-VN')],
+                    ['Bàn / trận', career.apps ? (career.goals / career.apps).toFixed(2) : '—'],
+                    ['Điểm TB', career.rating?.toFixed(2) ?? '—'],
+                  ] as const).map(([k, v]) => (
+                    <div key={k}>
+                      <dt className="text-sm italic text-chalk-400">{k}</dt>
+                      <dd className={`font-display text-3xl ${k === 'Bàn' ? 'text-bulb' : ''}`}>{v}</dd>
+                    </div>
+                  ))}
+                </dl>
                 <table className="w-full text-sm tabular-nums">
-                  <thead className="border-y-2 border-frame text-left text-chalk-400">
+                  <thead className="border-b-2 border-frame text-left text-chalk-400">
                     <tr>
                       <th className="py-1.5 pr-2">Giải</th>
-                      <th className="px-2 text-right" title="Số trận (đá chính)">Trận</th>
-                      <th className="px-2 text-right">Phút</th>
-                      <th className="px-2 text-right">Bàn</th>
-                      <th className="px-2 text-right">Kiến tạo</th>
-                      <th className="px-2 text-right">Thẻ</th>
-                      <th className="pl-2 text-right">Điểm TB</th>
+                      <th className="px-1.5 text-right" title="Số trận (đá chính)">Trận</th>
+                      <th className="hidden px-1.5 text-right sm:table-cell">Phút</th>
+                      <th className="px-1.5 text-right">Bàn</th>
+                      <th className="px-1.5 text-right" title="Kiến tạo">KT</th>
+                      <th className="hidden px-1.5 text-right sm:table-cell">Thẻ</th>
+                      <th className="pl-1.5 text-right">Điểm</th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-frame/25">
-                    {stats.map((s) => (
-                      <tr key={s.league + s.team}>
-                        <td className="py-1.5 pr-2">
-                          <span className="font-semibold">{s.league}</span> <span className="italic text-chalk-400">{s.team}</span>
-                        </td>
-                        <td className="px-2 text-right">{s.apps} <span className="text-chalk-400">({s.lineups})</span></td>
-                        <td className="px-2 text-right">{s.minutes.toLocaleString('vi-VN')}</td>
-                        <td className="px-2 text-right font-display text-lg text-bulb">{s.goals}</td>
-                        <td className="px-2 text-right font-display text-lg">{s.assists}</td>
-                        <td className="px-2 text-right"><span className="inline-flex items-center gap-1">{s.yellow}<Card /> {s.red}<Card red /></span></td>
-                        <td className="pl-2 text-right"><RatingBadge r={s.rating} big /></td>
-                      </tr>
-                    ))}
-                  </tbody>
-                  <tfoot className="border-t-2 border-frame font-semibold">
-                    <tr><td className="py-1.5">Tổng</td><td className="px-2 text-right">{total.apps}</td><td /><td className="px-2 text-right">{total.goals}</td><td className="px-2 text-right">{total.assists}</td><td /><td /></tr>
-                  </tfoot>
+                  {bySeason.map(([y, rows]) => {
+                    const t = totals(rows)
+                    return (
+                      <tbody key={y} className="border-b-2 border-frame">
+                        <tr className="bg-panel-hi">
+                          <th colSpan={7} className="py-1 text-left font-display text-lg">Mùa {seasonLabel(Number(y))}</th>
+                        </tr>
+                        {rows.map((s) => (
+                          <tr key={s.league + s.team} className="border-t border-frame/25">
+                            <td className="py-1.5 pr-2">
+                              <span className="font-semibold">{s.league}</span> <span className="italic text-chalk-400">{s.team}</span>
+                            </td>
+                            <td className="px-1.5 text-right">{s.apps} <span className="text-chalk-400">({s.lineups})</span></td>
+                            <td className="hidden px-1.5 text-right sm:table-cell">{s.minutes.toLocaleString('vi-VN')}</td>
+                            <td className="px-1.5 text-right font-display text-lg text-bulb">{s.goals}</td>
+                            <td className="px-1.5 text-right font-display text-lg">{s.assists}</td>
+                            <td className="hidden px-1.5 text-right sm:table-cell"><span className="inline-flex items-center gap-1">{s.yellow}<Card /> {s.red}<Card red /></span></td>
+                            <td className="pl-1.5 text-right"><RatingBadge r={s.rating} big /></td>
+                          </tr>
+                        ))}
+                        {rows.length > 1 && (
+                          <tr className="border-t border-frame font-semibold">
+                            <td className="py-1.5 pr-2 italic">Cả mùa</td>
+                            <td className="px-1.5 text-right">{t.apps}</td>
+                            <td className="hidden px-1.5 text-right sm:table-cell">{t.minutes.toLocaleString('vi-VN')}</td>
+                            <td className="px-1.5 text-right">{t.goals}</td>
+                            <td className="px-1.5 text-right">{t.assists}</td>
+                            <td className="hidden px-1.5 text-right sm:table-cell"><span className="inline-flex items-center gap-1">{t.yellow}<Card /> {t.red}<Card red /></span></td>
+                            <td className="pl-1.5 text-right"><RatingBadge r={t.rating} big /></td>
+                          </tr>
+                        )}
+                      </tbody>
+                    )
+                  })}
                 </table>
-              </div>
+              </>
             ) : (
               <p className="italic text-chalk-400">{apifId ? 'Chưa có thống kê mùa giải.' : 'Chưa tìm thấy hồ sơ cầu thủ này trên nguồn thống kê.'}</p>
             )}
