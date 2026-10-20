@@ -39,9 +39,11 @@ Cách dự đoán:
 - Tỉ số dự đoán phải là kết quả khả dĩ nhất và nhất quán với các xác suất bạn đưa ra.
 - Độ tin cậy "high" chỉ khi nhiều nguồn số liệu cùng chỉ về một hướng; ít dữ liệu (đầu mùa, giải cúp) thì để "low".
 
-Nguồn thông tin: chỉ dùng dữ liệu trong hồ sơ. Tiêu đề tin tức có thể cũ hoặc không liên quan đến trận này; chỉ dùng khi chúng rõ ràng nói về một trong hai đội. Không suy diễn chấn thương, đội hình hay sự kiện không có trong hồ sơ.
+- Mẫu nhỏ (1-3 trận ở một giải cúp) dễ đánh lừa cả mô hình thống kê. Khi chênh lệch đẳng cấp giữa hai CLB hoặc hai nền bóng đá là rõ ràng (ví dụ một đội đá ở 5 giải hàng đầu châu Âu, đội kia không), hãy để điều đó nặng ký hơn vài trận cúp gần đây.
 
-Văn phong: tiếng Việt tự nhiên, giọng bình luận thể thao, gọi tên đội đúng như trong hồ sơ. Mỗi yếu tố then chốt là một câu ngắn có con số cụ thể lấy từ hồ sơ.`
+Nguồn thông tin: số liệu cụ thể chỉ lấy từ hồ sơ. Bạn được dùng hiểu biết chung, ổn định về đẳng cấp CLB và giải đấu, nhưng không khẳng định chấn thương, đội hình, chuyển nhượng hay sự kiện không có trong hồ sơ. Tiêu đề tin tức có thể cũ hoặc không liên quan; chỉ dùng khi rõ ràng nói về một trong hai đội.
+
+Văn phong: tiếng Việt tự nhiên, giọng bình luận của tờ báo (ngôi thứ ba, không xưng "tôi"), gọi tên đội đúng như trong hồ sơ. Mỗi yếu tố then chốt là một câu ngắn có con số cụ thể lấy từ hồ sơ; khi nói thứ hạng thì ghi đúng số (hạng 31/36), đừng diễn đạt thành "bét bảng" nếu không đúng.`
 
 // ---- Hồ sơ số liệu cho một trận (toàn bộ từ DB, không tốn quota API bóng đá) ----
 type Played = Pick<Match, 'utc_date' | 'competition_code' | 'home_team_id' | 'away_team_id' | 'home_team' | 'away_team' | 'home_score' | 'away_score'>
@@ -71,8 +73,8 @@ export async function buildDossier(db: Admin, m: Match) {
   const finished = (q: ReturnType<ReturnType<Admin['from']>['select']>) => q.eq('status', 'FINISHED').not('home_score', 'is', null)
   const [teams, table, homeRecent, awayRecent, season, h2h, scorers, votes, news] = await Promise.all([
     db.from('teams').select('id, name, venue').in('id', ids),
-    db.from('standings').select('team_id, group_name, position, played, won, draw, lost, goals_for, goals_against, points')
-      .eq('competition_code', m.competition_code).in('team_id', ids),
+    // mọi giải của hai đội (kể cả giải quốc nội) để thấy chênh lệch đẳng cấp
+    db.from('standings').select('competition_code, team_id, group_name, position, played, won, draw, lost, goals_for, goals_against, points').in('team_id', ids),
     finished(db.from('matches').select(cols)).or(`home_team_id.eq.${m.home_team_id},away_team_id.eq.${m.home_team_id}`).order('utc_date', { ascending: false }).limit(6),
     finished(db.from('matches').select(cols)).or(`home_team_id.eq.${m.away_team_id},away_team_id.eq.${m.away_team_id}`).order('utc_date', { ascending: false }).limit(6),
     finished(db.from('matches').select(cols)).eq('competition_code', m.competition_code)
@@ -92,10 +94,20 @@ export async function buildDossier(db: Admin, m: Match) {
     `Giờ bóng lăn: ${vnDateTime(m.utc_date)} (giờ Việt Nam)${venue ? `, sân ${venue}` : ''}`,
   ]
 
-  lines.push('', '# Bảng xếp hạng')
+  // Số đội mỗi giải (để ghi hạng X/N)
+  const comps = [...new Set((table.data ?? []).map((r) => r.competition_code))]
+  const { data: sizes } = comps.length ? await db.from('standings').select('competition_code').in('competition_code', comps) : { data: [] }
+  const size = (c: string) => (sizes ?? []).filter((r) => r.competition_code === c).length
+  const DOMESTIC = ['PL', 'PD', 'SA', 'BL1', 'FL1']
+  lines.push('', '# Bảng xếp hạng (mọi giải ScoreHub theo dõi)')
   for (const id of ids) {
-    const s = table.data?.find((r) => r.team_id === id)
-    lines.push(s ? `${name(id)}: hạng ${s.position}${s.group_name ? ` (${s.group_name})` : ''}, ${s.played} trận, ${s.won}-${s.draw}-${s.lost}, hiệu số ${s.goals_for}-${s.goals_against}, ${s.points} điểm` : `${name(id)}: không có trong bảng xếp hạng giải này`)
+    const rows = (table.data ?? []).filter((r) => r.team_id === id)
+    for (const s of rows) {
+      const comp = competitionLabel(s.competition_code) ?? s.competition_code
+      lines.push(`${name(id)} ở ${comp}: hạng ${s.position}/${size(s.competition_code)}${s.group_name ? ` (${s.group_name})` : ''}, ${s.played} trận, ${s.won}-${s.draw}-${s.lost}, hiệu số ${s.goals_for}-${s.goals_against}, ${s.points} điểm`)
+    }
+    if (!rows.some((r) => DOMESTIC.includes(r.competition_code)))
+      lines.push(`${name(id)}: không đá ở 5 giải VĐQG hàng đầu châu Âu mà ScoreHub theo dõi (Premier League, LaLiga, Serie A, Bundesliga, Ligue 1)`)
   }
 
   const comp = (season.data ?? []) as Played[]
