@@ -25,11 +25,11 @@ async function Players({ searchParams }: Pick<PageProps<'/players'>, 'searchPara
   return (
     <>
       <form className="flex gap-2">
-        <input name="q" defaultValue={q} placeholder="Tìm cầu thủ…" className="flex-1 rounded-lg border border-white/15 bg-zinc-900 px-3 py-2" aria-label="Tên cầu thủ" />
-        <button className="rounded-lg bg-emerald-500 px-4 font-semibold text-zinc-950">Tìm</button>
+        <input name="q" defaultValue={q} placeholder="Tìm cầu thủ…" className="flex-1 rounded-lg border border-white/15 bg-navy-900 px-3 py-2" aria-label="Tên cầu thủ" />
+        <button className="rounded-lg bg-brand-500 px-4 font-semibold text-navy-950">Tìm</button>
       </form>
       <h2 className="text-sm font-semibold text-zinc-400">{q ? `Kết quả cho “${q}”` : 'Vua phá lưới'}</h2>
-      <div className="overflow-hidden rounded-xl border border-white/10 bg-zinc-900/60">
+      <div className="overflow-hidden rounded-xl border border-white/10 bg-navy-900/60">
         <table className="w-full text-sm">
           <thead className="text-left text-zinc-400">
             <tr className="border-b border-white/10">

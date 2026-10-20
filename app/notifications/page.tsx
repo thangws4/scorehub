@@ -27,7 +27,7 @@ export default function NotificationsPage() {
       {!items ? (
         <p className="text-zinc-500">Đang tải…</p>
       ) : items.length ? (
-        <ul className="divide-y divide-white/5 rounded-xl border border-white/10 bg-zinc-900/60">
+        <ul className="divide-y divide-white/5 rounded-xl border border-white/10 bg-navy-900/60">
           {items.map((n) => (
             <li key={n.id}>
               <Link href={`/match/${n.match_id}`} className="block px-4 py-3 hover:bg-white/5">
@@ -43,7 +43,7 @@ export default function NotificationsPage() {
         </ul>
       ) : (
         <p className="rounded-xl border border-dashed border-white/10 p-8 text-center text-zinc-400">
-          Chưa có thông báo. Hãy <Link href="/favorites" className="text-emerald-400">theo dõi đội bóng</Link> để nhận tin bàn thắng, giờ bóng lăn và kết quả.
+          Chưa có thông báo. Hãy <Link href="/favorites" className="text-brand-400">theo dõi đội bóng</Link> để nhận tin bàn thắng, giờ bóng lăn và kết quả.
         </p>
       )}
     </div>

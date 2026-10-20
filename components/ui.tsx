@@ -5,7 +5,7 @@ export function Crest({ src, name, size = 24 }: { src: string | null; name: stri
   if (!src)
     return (
       <span
-        className="grid shrink-0 place-items-center rounded-full bg-zinc-800 font-bold text-zinc-300"
+        className="grid shrink-0 place-items-center rounded-full bg-navy-800 font-bold text-zinc-300"
         style={{ width: size, height: size, fontSize: size * 0.4 }}
         aria-hidden
       >
@@ -41,7 +41,7 @@ export const pct = (x: number) => `${Math.round(x * 100)}%`
 export function PredictionBar({ xgHome, xgAway, labels }: { xgHome: number; xgAway: number; labels?: boolean }) {
   const p = predict(xgHome, xgAway)
   const parts = [
-    { v: p.home, c: 'bg-emerald-500', l: 'Thắng' },
+    { v: p.home, c: 'bg-brand-500', l: 'Thắng' },
     { v: p.draw, c: 'bg-zinc-500', l: 'Hoà' },
     { v: p.away, c: 'bg-sky-500', l: 'Thua' },
   ]
@@ -52,7 +52,7 @@ export function PredictionBar({ xgHome, xgAway, labels }: { xgHome: number; xgAw
       </div>
       {labels && (
         <div className="mt-2 flex justify-between text-sm tabular-nums">
-          <span className="text-emerald-400">Chủ nhà {pct(p.home)}</span>
+          <span className="text-brand-400">Chủ nhà {pct(p.home)}</span>
           <span className="text-zinc-400">Hoà {pct(p.draw)}</span>
           <span className="text-sky-400">Khách {pct(p.away)}</span>
         </div>

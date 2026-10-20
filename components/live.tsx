@@ -38,7 +38,7 @@ export function MatchList({ initial, grouped = true }: { initial: Match[]; group
   return (
     <div className="space-y-4">
       {groups.map(([competition, ms]) => (
-        <section key={competition} className="overflow-hidden rounded-xl border border-white/10 bg-zinc-900/60">
+        <section key={competition} className="overflow-hidden rounded-xl border border-white/10 bg-navy-900/60">
           {competition && <h2 className="border-b border-white/10 px-4 py-2 text-sm font-semibold text-zinc-300">{competition}</h2>}
           <ul className="divide-y divide-white/5">
             {ms.map((m) => <MatchRow key={m.id} m={m} showDate={!grouped} />)}
@@ -91,7 +91,7 @@ export function Scoreboard({ initial }: { initial: Match }) {
     </Link>
   )
   return (
-    <div className="rounded-2xl border border-white/10 bg-gradient-to-b from-emerald-950/60 to-zinc-900 p-6">
+    <div className="rounded-2xl border border-white/10 bg-gradient-to-b from-brand-950/60 to-navy-900 p-6">
       <p className="text-center text-sm text-zinc-400">{m.competition} · {vnDateTime(m.utc_date)}</p>
       <div className="mt-4 grid grid-cols-[1fr_auto_1fr] items-center gap-4">
         {team(m.home_team_id, m.home_team, m.home_crest)}

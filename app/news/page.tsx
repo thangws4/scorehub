@@ -39,7 +39,7 @@ async function News({ searchParams }: Pick<PageProps<'/news'>, 'searchParams'>) 
   const transfer = (await searchParams).tab === 'transfer'
   const items = (await getNews()).filter((i) => !transfer || i.transfer).slice(0, 60)
   const tab = (active: boolean) =>
-    `rounded-full px-4 py-1.5 text-sm font-semibold ${active ? 'bg-emerald-400 text-zinc-950' : 'border border-white/15 text-zinc-300'}`
+    `rounded-full px-4 py-1.5 text-sm font-semibold ${active ? 'bg-brand-400 text-navy-950' : 'border border-white/15 text-zinc-300'}`
 
   return (
     <div className="space-y-4">
@@ -50,7 +50,7 @@ async function News({ searchParams }: Pick<PageProps<'/news'>, 'searchParams'>) 
       <ul className="space-y-3">
         {items.map((n) => (
           <li key={n.link}>
-            <a href={n.link} target="_blank" rel="noopener noreferrer" className="flex gap-4 rounded-xl border border-white/10 bg-zinc-900/60 p-3 transition hover:border-white/30">
+            <a href={n.link} target="_blank" rel="noopener noreferrer" className="flex gap-4 rounded-xl border border-white/10 bg-navy-900/60 p-3 transition hover:border-white/30">
               {n.image && (
                 // eslint-disable-next-line @next/next/no-img-element -- ảnh từ nhiều báo, không cần tối ưu
                 <img src={n.image} alt="" loading="lazy" referrerPolicy="no-referrer" className="h-20 w-28 shrink-0 rounded-lg object-cover sm:h-24 sm:w-36" />

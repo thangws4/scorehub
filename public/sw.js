@@ -3,7 +3,7 @@ self.addEventListener('push', (event) => {
   event.waitUntil(
     self.registration.showNotification(data.title || 'ScoreHub', {
       body: data.body,
-      icon: '/favicon.ico',
+      icon: '/icon-192.png',
       data: data.url || '/',
     }),
   )

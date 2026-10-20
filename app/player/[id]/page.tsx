@@ -1,5 +1,6 @@
 import Link from 'next/link'
 import { notFound } from 'next/navigation'
+import { connection } from 'next/server'
 import { Suspense } from 'react'
 import { Crest, age, positionVi } from '@/components/ui'
 import { supabase, type Player, type Team } from '@/lib/supabase'
@@ -21,6 +22,7 @@ async function PlayerDetail({ params }: Pick<PageProps<'/player/[id]'>, 'params'
     .eq('id', id)
     .maybeSingle<Player & { team: Pick<Team, 'id' | 'name' | 'crest'> | null }>()
   if (!p) notFound()
+  await connection() // tuổi tính theo ngày hiện tại
 
   const facts = [
     ['Vị trí', `${positionVi(p.position)}${p.position ? ` (${p.position})` : ''}`],
@@ -30,7 +32,7 @@ async function PlayerDetail({ params }: Pick<PageProps<'/player/[id]'>, 'params'
 
   return (
     <div className="space-y-6">
-      <div className="rounded-2xl border border-white/10 bg-gradient-to-b from-emerald-950/60 to-zinc-900 p-6">
+      <div className="rounded-2xl border border-white/10 bg-gradient-to-b from-brand-950/60 to-navy-900 p-6">
         <h1 className="text-3xl font-black">{p.name}</h1>
         {p.team && (
           <Link href={`/team/${p.team.id}`} className="mt-2 inline-flex items-center gap-2 text-zinc-300 hover:underline">
@@ -42,7 +44,7 @@ async function PlayerDetail({ params }: Pick<PageProps<'/player/[id]'>, 'params'
           <div className="rounded-xl bg-white/5 p-4"><div className="text-3xl font-black text-sky-300">{p.assists}</div><div className="text-sm text-zinc-400">Kiến tạo</div></div>
         </div>
       </div>
-      <dl className="divide-y divide-white/5 rounded-xl border border-white/10 bg-zinc-900/60">
+      <dl className="divide-y divide-white/5 rounded-xl border border-white/10 bg-navy-900/60">
         {facts.map(([k, v]) => (
           <div key={k} className="flex justify-between px-4 py-3 text-sm">
             <dt className="text-zinc-400">{k}</dt>

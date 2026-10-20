@@ -1,6 +1,8 @@
 import { notFound } from 'next/navigation'
 import { Suspense } from 'react'
+import { MatchDetails } from '@/components/details'
 import { MatchList, Scoreboard } from '@/components/live'
+import type { Details } from '@/lib/apif'
 import { PredictionBar, pct } from '@/components/ui'
 import { predict } from '@/lib/predict'
 import { supabase, type Match } from '@/lib/supabase'
@@ -20,14 +22,17 @@ async function Detail({ params }: Pick<PageProps<'/match/[id]'>, 'params'>) {
   if (!m) notFound()
 
   const [a, b] = [m.home_team_id, m.away_team_id]
-  const { data: h2h } = await supabase
-    .from('matches')
-    .select('*')
-    .or(`and(home_team_id.eq.${a},away_team_id.eq.${b}),and(home_team_id.eq.${b},away_team_id.eq.${a})`)
-    .eq('status', 'FINISHED')
-    .neq('id', m.id)
-    .order('utc_date', { ascending: false })
-    .limit(5)
+  const [{ data: h2h }, { data: details }] = await Promise.all([
+    supabase
+      .from('matches')
+      .select('*')
+      .or(`and(home_team_id.eq.${a},away_team_id.eq.${b}),and(home_team_id.eq.${b},away_team_id.eq.${a})`)
+      .eq('status', 'FINISHED')
+      .neq('id', m.id)
+      .order('utc_date', { ascending: false })
+      .limit(5),
+    supabase.from('match_details').select('*').eq('match_id', m.id).maybeSingle<Details>(),
+  ])
 
   const p = m.xg_home !== null && m.xg_away !== null ? predict(m.xg_home, m.xg_away) : null
   const outcome = (h: number, w: number) => Math.sign(h - w)
@@ -36,7 +41,9 @@ async function Detail({ params }: Pick<PageProps<'/match/[id]'>, 'params'>) {
     <div className="space-y-6">
       <Scoreboard initial={m} />
 
-      <section className="rounded-2xl border border-white/10 bg-zinc-900/60 p-5">
+      <MatchDetails matchId={m.id} initial={details} names={{ home: m.home_team, away: m.away_team }} />
+
+      <section className="rounded-2xl border border-white/10 bg-navy-900/60 p-5">
         <h2 className="text-lg font-bold">Dự đoán tỉ số</h2>
         {p && m.xg_home !== null && m.xg_away !== null ? (
           <div className="mt-4 space-y-5">

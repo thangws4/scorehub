@@ -11,6 +11,8 @@ Tỉ số bóng đá trực tiếp + dự đoán tỉ số, viết bằng **Next
 | Thông báo | Trigger `notify_match_change` tạo thông báo (bắt đầu, bàn thắng, hết hiệp 1, kết thúc) → toast realtime + **Web Push** khi đã đóng tab |
 | Tin tức / chuyển nhượng | RSS VnExpress, Thanh Niên, Tuổi Trẻ, Dân Trí (cache vài phút); lọc chuyển nhượng theo từ khoá |
 | Cầu thủ | Đội hình, thông tin cầu thủ, vua phá lưới, tìm kiếm |
+| Bảng xếp hạng | football-data `/standings` (5 giải VĐQG, C1, các bảng World Cup) + phong độ 5 trận tính từ kết quả |
+| Đội hình ra sân, diễn biến, thống kê, **điểm cầu thủ realtime** | API-Football → bảng `match_details` → Realtime; sơ đồ sân theo `grid` của API, thang màu điểm kiểu Sofascore |
 
 ## Chạy local
 
@@ -21,7 +23,7 @@ npm install
 npx supabase start          # Postgres + Realtime + Auth local, tự chạy migration + seed mẫu
 cp .env.example .env.local  # điền key từ `npx supabase status -o env`, VAPID từ `npx web-push generate-vapid-keys`
 npm run dev                 # http://localhost:3000
-npm test                    # test mô hình dự đoán + parser RSS
+npm test                    # test mô hình dự đoán, parser RSS, ghép trận API-Football
 ```
 
 Seed (`supabase/seed.sql`) là **dữ liệu mẫu** tính theo giờ hiện tại để có trận đang đá/sắp đá; `npx supabase db reset` để tạo lại.
@@ -30,16 +32,19 @@ Seed (`supabase/seed.sql`) là **dữ liệu mẫu** tính theo giờ hiện t�
 
 ```bash
 npm run sync                      # tỉ số hôm qua → mai
-npm run sync -- competition=PL    # cả mùa + đội hình + vua phá lưới (PL, PD, SA, BL1, FL1, CL, WC)
+npm run sync -- competition=PL    # cả mùa + đội hình + vua phá lưới + BXH (PL, PD, SA, BL1, FL1, CL, WC)
 npm run sync -- source=tsdb       # C2, C3, ĐT Việt Nam
+npm run sync -- source=details    # đội hình, diễn biến, thống kê, điểm cầu thủ (cần APIFOOTBALL_KEY)
 ```
 
-Mỗi lệnh `competition=` tốn 3 request; gói miễn phí giới hạn 10 request/phút. Dev server chạy cổng khác thì đặt `SITE` (PowerShell: `$env:SITE="http://localhost:3001"`).
+Mỗi lệnh `competition=` tốn 4 request; gói miễn phí giới hạn 10 request/phút. Dev server chạy cổng khác thì đặt `SITE` (PowerShell: `$env:SITE="http://localhost:3001"`).
 
 ## Nguồn dữ liệu & giới hạn
 
 - **football-data.org** (gói miễn phí): 5 giải VĐQG, C1, World Cup; 10 request/phút. C2/C3 cần gói trả phí của họ.
 - **TheSportsDB**: key `123` là key thử nghiệm — chỉ trả vài trận mỗi truy vấn. Dùng key Patreon (`THESPORTSDB_KEY`) để có đủ lịch C2, C3, ĐT Việt Nam.
+- **API-Football** gói Free (đã kiểm tra 20/10/2026): 100 request/ngày, có mùa hiện tại nhưng **chỉ truy vấn được hôm qua → ngày mai** và **không có tham số `ids`** → 1 request/trận. Mỗi lần chạy tốn 1 request ghép trận + 1 request/trận; **không gọi API khi không có trận đang/sắp/vừa đá**. Khi nhiều trận cùng lúc, ưu tiên trận đang đá và trận nhiều người theo dõi, tối đa `APIFOOTBALL_MAX_PER_RUN` trận/lần (gói Free nên đặt 3 và cron 10 phút). Gói trả phí: đặt `APIFOOTBALL_BATCH=1` (20 trận/request) và cron mỗi phút.
+- Trận của football-data được ghép với API-Football theo giờ bóng lăn (±15 phút) + tên đội (`lib/apif.ts`); trận từ TheSportsDB dùng sẵn `idAPIfootball`.
 - ID của TheSportsDB lưu **âm** để không trùng football-data, nên cùng một CLB ở hai nguồn là hai đội khác nhau.
 
 ## Triển khai
@@ -61,6 +66,8 @@ $$;
 
 select cron.schedule('sync-live', '* * * * *', $$ select sync('') $$);
 select cron.schedule('sync-tsdb', '*/10 * * * *', $$ select sync('?source=tsdb') $$);
+-- API-Football gói Free: 10 phút/lần (+ APIFOOTBALL_MAX_PER_RUN=3); gói trả phí: '* * * * *'
+select cron.schedule('sync-details', '*/10 * * * *', $$ select sync('?source=details') $$);
 -- mỗi giải 1 lần/ngày, lệch phút để không vượt 10 request/phút
 select cron.schedule('sync-' || c, (i * 2) || ' 3 * * *', format($$ select sync('?competition=%s') $$, c))
 from unnest(array['PL','PD','SA','BL1','FL1','CL','WC']) with ordinality as t(c, i);
@@ -71,14 +78,15 @@ from unnest(array['PL','PD','SA','BL1','FL1','CL','WC']) with ordinality as t(c,
 ```
 app/
   page.tsx               tỉ số theo ngày + lọc giải (C1, C2, C3, WC, ĐT Việt Nam…)
-  match/[id]             chi tiết trận, dự đoán, đối đầu
+  match/[id]             chi tiết trận, dự đoán, đội hình, diễn biến, thống kê, điểm cầu thủ, đối đầu
+  standings              bảng xếp hạng + phong độ
   team/[id]              thông tin đội, lịch, đội hình, nút theo dõi
   player/[id], players   cầu thủ, vua phá lưới, tìm kiếm
   news                   tin thể thao / chuyển nhượng (RSS)
   favorites, notifications
-  api/sync/route.ts      đồng bộ football-data + TheSportsDB, gửi Web Push
-components/              live.tsx (Realtime), user.tsx (yêu thích, chuông, push), ui.tsx
-lib/                     supabase.ts, predict.ts, news.ts (+ *.test.ts)
+  api/sync/route.ts      đồng bộ football-data + TheSportsDB + API-Football, gửi Web Push
+components/              live.tsx (Realtime), details.tsx (chi tiết trận), user.tsx (yêu thích, chuông, push), ui.tsx
+lib/                     supabase.ts, predict.ts, news.ts, apif.ts (+ *.test.ts)
 supabase/migrations      schema, RLS, refresh_predictions, trigger thông báo
 public/sw.js             service worker nhận push
 ```

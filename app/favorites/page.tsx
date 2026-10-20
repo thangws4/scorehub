@@ -39,7 +39,7 @@ export default function FavoritesPage() {
       {teams.length ? (
         <ul className="grid gap-3 sm:grid-cols-2">
           {teams.map((t) => (
-            <li key={t.id} className="flex items-center justify-between gap-3 rounded-xl border border-white/10 bg-zinc-900/60 p-3">
+            <li key={t.id} className="flex items-center justify-between gap-3 rounded-xl border border-white/10 bg-navy-900/60 p-3">
               <Link href={`/team/${t.id}`} className="flex min-w-0 items-center gap-3 hover:underline">
                 <Crest src={t.crest} name={t.name} size={32} />
                 <span className="truncate font-semibold">{t.short_name ?? t.name}</span>

@@ -37,7 +37,7 @@ export function FavoriteButton({ teamId }: { teamId: number }) {
         disabled={fav === null}
         aria-pressed={!!fav}
         className={`rounded-full border px-4 py-1.5 text-sm font-semibold transition disabled:opacity-50 ${
-          fav ? 'border-amber-400 bg-amber-400 text-zinc-950' : 'border-white/20 hover:border-amber-400 hover:text-amber-300'
+          fav ? 'border-amber-400 bg-amber-400 text-navy-950' : 'border-white/20 hover:border-amber-400 hover:text-amber-300'
         }`}
       >
         {fav ? '★ Đang theo dõi' : '☆ Theo dõi'}
@@ -91,7 +91,7 @@ export function NotificationBell() {
         )}
       </Link>
       {toast && (
-        <Link href={`/match/${toast.match_id}`} role="status" className="fixed bottom-4 right-4 z-50 w-80 max-w-[calc(100vw-2rem)] rounded-xl border border-amber-400/40 bg-zinc-900 p-4 shadow-2xl">
+        <Link href={`/match/${toast.match_id}`} role="status" className="fixed bottom-4 right-4 z-50 w-80 max-w-[calc(100vw-2rem)] rounded-xl border border-amber-400/40 bg-navy-900 p-4 shadow-2xl">
           <p className="font-bold text-amber-300">{toast.title}</p>
           <p className="mt-1 text-sm">{toast.body}</p>
         </Link>
@@ -145,12 +145,12 @@ export function PushToggle() {
   }[state]
 
   return (
-    <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-white/10 bg-zinc-900/60 p-4">
+    <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-white/10 bg-navy-900/60 p-4">
       <p className="text-sm text-zinc-300">{text}</p>
       {(state === 'on' || state === 'off') && (
         <button
           onClick={state === 'on' ? disable : enable}
-          className={`rounded-full px-4 py-1.5 text-sm font-semibold ${state === 'on' ? 'border border-white/20' : 'bg-emerald-500 text-zinc-950'}`}
+          className={`rounded-full px-4 py-1.5 text-sm font-semibold ${state === 'on' ? 'border border-white/20' : 'bg-brand-500 text-navy-950'}`}
         >
           {state === 'on' ? 'Tắt thông báo đẩy' : 'Bật thông báo đẩy'}
         </button>

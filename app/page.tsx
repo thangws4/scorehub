@@ -1,4 +1,5 @@
 import Link from 'next/link'
+import { connection } from 'next/server'
 import { Suspense } from 'react'
 import { MatchList } from '@/components/live'
 import { COMPETITIONS, VIETNAM_ID, supabase, vnDay } from '@/lib/supabase'
@@ -13,6 +14,7 @@ export default function Home({ searchParams }: PageProps<'/'>) {
 
 async function Scores({ searchParams }: Pick<PageProps<'/'>, 'searchParams'>) {
   const sp = await searchParams
+  await connection() // dùng giờ hiện tại để chọn "hôm nay" → chỉ render lúc có request
   const raw = typeof sp.date === 'string' ? sp.date : ''
   const date = /^\d{4}-\d{2}-\d{2}$/.test(raw) && !isNaN(Date.parse(raw)) ? raw : vnDay(new Date())
   const c = typeof sp.c === 'string' && COMPETITIONS.some(([code]) => code === sp.c) ? sp.c : ''
@@ -36,7 +38,7 @@ async function Scores({ searchParams }: Pick<PageProps<'/'>, 'searchParams'>) {
     return `/?${q}`
   }
   const chip = (active: boolean) =>
-    `shrink-0 rounded-full border px-3 py-1 text-sm ${active ? 'border-emerald-400 bg-emerald-400 text-zinc-950 font-semibold' : 'border-white/15 text-zinc-300 hover:border-white/40'}`
+    `shrink-0 rounded-full border px-3 py-1 text-sm ${active ? 'border-brand-400 bg-brand-400 text-navy-950 font-semibold' : 'border-white/15 text-zinc-300 hover:border-white/40'}`
 
   return (
     <div className="space-y-4">
@@ -52,9 +54,9 @@ async function Scores({ searchParams }: Pick<PageProps<'/'>, 'searchParams'>) {
           <Link href={href({ date: shift(-1) })} className="rounded-lg px-3 py-2 hover:bg-white/10" aria-label="Ngày trước">‹</Link>
           <form className="flex items-center gap-2">
             {c && <input type="hidden" name="c" value={c} />}
-            <input type="date" name="date" defaultValue={date} className="rounded-lg border border-white/15 bg-zinc-900 px-3 py-1.5 text-sm" aria-label="Chọn ngày" />
+            <input type="date" name="date" defaultValue={date} className="rounded-lg border border-white/15 bg-navy-900 px-3 py-1.5 text-sm" aria-label="Chọn ngày" />
             <button className="rounded-lg bg-white/10 px-3 py-1.5 text-sm hover:bg-white/20">Xem</button>
-            {date !== vnDay(new Date()) && <Link href={href({ date: vnDay(new Date()) })} className="text-sm text-emerald-400">Hôm nay</Link>}
+            {date !== vnDay(new Date()) && <Link href={href({ date: vnDay(new Date()) })} className="text-sm text-brand-400">Hôm nay</Link>}
           </form>
           <Link href={href({ date: shift(1) })} className="rounded-lg px-3 py-2 hover:bg-white/10" aria-label="Ngày sau">›</Link>
         </div>

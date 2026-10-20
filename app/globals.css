@@ -1,7 +1,15 @@
 @import "tailwindcss";
 
+/* Màu lấy từ logo ScoreHub: nền navy + xanh neon của chữ "HUB" */
 @theme inline {
   --font-sans: var(--font-inter);
+  --color-brand-300: #b4fd8a;
+  --color-brand-400: #8afb4b;
+  --color-brand-500: #5fd92a;
+  --color-brand-950: #0b3550;
+  --color-navy-800: #163066;
+  --color-navy-900: #0b1f4a;
+  --color-navy-950: #031335;
 }
 
 :root {
@@ -9,6 +17,6 @@
 }
 
 body {
-  background: #09090b;
+  background: radial-gradient(ellipse at top, #0a2552, #031335 60%) fixed;
   color: #f4f4f5;
 }
