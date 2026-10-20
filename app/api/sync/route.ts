@@ -234,7 +234,8 @@ async function syncDetails(db: Admin) {
     .catch((e) => { console.error('[sync details] API-Football', (e as Error).message); return 0 })
 
   // Dự phòng: trận sắp đá / đang đá chưa có đội hình (API-Football hết quota hoặc không có trận) → lấy từ ESPN
-  const { data: have } = await db.from('match_details').select('match_id').in('match_id', ms.map((m) => m.id)).not('lineups', 'is', null)
+  // đã có đội hình kèm toạ độ sân (bản cũ chưa có toạ độ thì lấy lại để vẽ sơ đồ)
+  const { data: have } = await db.from('match_details').select('match_id').in('match_id', ms.map((m) => m.id)).not('lineups->home->start->0->>grid', 'is', null)
   const missing = ms.filter((m) => (m.status === 'TIMED' || m.status === 'SCHEDULED' ? Date.parse(m.utc_date) - now <= 36e5 : LIVE.includes(m.status))
     && !have?.some((h) => h.match_id === m.id))
   if (!missing.length) return synced
