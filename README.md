@@ -6,7 +6,7 @@ Tỉ số bóng đá trực tiếp + dự đoán tỉ số, viết bằng **Next
 |---|---|
 | Tỉ số trực tiếp | `/api/sync` đồng bộ vào bảng `matches` → trình duyệt nhận thay đổi qua Supabase Realtime |
 | Giải đấu | Ngoại hạng Anh, La Liga, Serie A, Bundesliga, Ligue 1, **C1**, **World Cup** (football-data.org) · **C2**, **C3**, **ĐT Việt Nam** (TheSportsDB) |
-| Nhận định AI | Claude (`claude-opus-5-5`, đổi bằng `PREDICT_MODEL`) đọc hồ sơ số liệu từ DB (BXH, phong độ, sân nhà/khách, đối đầu, vua phá lưới, mốc Poisson, tin tức) và trả JSON đúng schema: tỉ số, xác suất 1X2, cả hai đội ghi bàn, trên 2,5 bàn, yếu tố then chốt, nhận định tiếng Việt. Mỗi trận một lần, trong 36 giờ trước giờ bóng lăn. Xem thử hồ sơ: `npm run sync -- "source=ai&dry=1"` |
+| Nhận định AI | Claude Haiku 5.5 (`claude-haiku-5-5`, khoảng $0,0013/trận; đổi bằng `PREDICT_MODEL`) đọc hồ sơ số liệu từ DB (BXH, phong độ, sân nhà/khách, đối đầu, vua phá lưới, mốc Poisson, tin tức) và trả JSON đúng schema: tỉ số, xác suất 1X2, cả hai đội ghi bàn, trên 2,5 bàn, yếu tố then chốt, nhận định tiếng Việt. Mỗi trận một lần, trong 36 giờ trước giờ bóng lăn. Xem thử hồ sơ: `npm run sync -- "source=ai&dry=1"` |
 | Dự đoán tỉ số | Mô hình Poisson tấn công/phòng ngự sân nhà–khách (hàm SQL `refresh_predictions`), chốt khi trận bắt đầu → so được dự đoán với kết quả |
 | Yêu thích | Theo dõi đội bằng tài khoản ẩn danh (không cần đăng ký) |
 | Thông báo | Trigger `notify_match_change` tạo thông báo (bắt đầu, bàn thắng, hết hiệp 1, kết thúc) → toast realtime + **Web Push** khi đã đóng tab |

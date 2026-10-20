@@ -8,8 +8,8 @@ import { competitionLabel, vnDateTime, type Match } from './supabase'
 
 type Admin = ReturnType<typeof admin>
 
-// Mặc định theo khuyến nghị của Anthropic; đặt PREDICT_MODEL để đổi (vd. claude-haiku-5-5 rẻ hơn nhiều)
-export const PREDICT_MODEL = process.env.PREDICT_MODEL || 'claude-opus-5-5'
+// Mặc định Claude Haiku 5.5 cho rẻ (~$0,0013/trận); đặt PREDICT_MODEL=claude-opus-5-5 nếu muốn nhận định sâu hơn
+export const PREDICT_MODEL = process.env.PREDICT_MODEL || 'claude-haiku-5-5'
 // Server-side fallback "default" chỉ nhận các model này
 const FALLBACK_MODELS = ['claude-opus-5-5', 'claude-sonnet-5-5', 'claude-opus-5', 'claude-fable-5-1']
 
