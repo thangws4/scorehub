@@ -1,6 +1,7 @@
 import webpush from 'web-push'
 import { toDetails, type ApifFixture } from '@/lib/apif'
 import { admin, apif, ensureProfile, mapApifIds } from '@/lib/apif-api'
+import { espnLineups } from '@/lib/espn'
 import { LIVE } from '@/lib/supabase'
 
 // Cho phép chạy lâu: đồng bộ cả mùa một giải có thể mất vài chục giây
@@ -14,7 +15,7 @@ const RANK = ['CL', 'PL', 'PD', 'SA', 'BL1', 'FL1', 'EL', 'FAC', 'CDR', 'EFL', '
 //   /api/sync?competition=PL     cả mùa + đội hình + vua phá lưới + bảng xếp hạng của 1 giải (football-data, 4 request) — mỗi ngày
 //   /api/sync?source=standings   bảng xếp hạng các giải đang diễn ra (football-data, 1 request/giải) — mỗi giờ
 //   /api/sync?source=tsdb        C2, C3, MLS, Saudi Pro League, cúp Anh & Tây Ban Nha, ĐT Việt Nam (TheSportsDB) — mỗi 5–15 phút
-//   /api/sync?source=details     đội hình ra sân, diễn biến, thống kê, điểm cầu thủ (API-Football) — mỗi 1–5 phút;
+//   /api/sync?source=details     đội hình ra sân, diễn biến, thống kê, điểm cầu thủ (API-Football; đội hình dự phòng từ ESPN) — mỗi 1–5 phút;
 //                                không gọi API nếu không có trận nào đang/sắp/vừa đá
 //   /api/sync?source=profiles    ảnh + hồ sơ cho cầu thủ ghi nhiều bàn chưa có (API-Football, 1 request/cầu thủ) — mỗi giờ
 
@@ -227,8 +228,26 @@ async function syncDetails(db: Admin) {
     .select('id, apif_id, utc_date, status, competition_code, home_team, away_team, home_team_id, away_team_id, details:match_details(updated_at)')
     // gói Free chỉ tra được hôm qua → ngày mai: lấy lại cả trận đã đá trong 26 giờ qua chưa có số liệu cuối
     .gte('utc_date', iso(now - 26 * 36e5)).lte('utc_date', iso(now + 36e5))
-    .or('apif_id.is.null,apif_id.gt.0') // apif_id = 0: đã tra nhưng API-Football không có trận này
   if (error) throw error
+  // apif_id = 0: API-Football không có trận này. Hết quota thì vẫn chạy tiếp phần dự phòng
+  const synced = await syncApifDetails(db, ms.filter((m) => m.apif_id !== 0))
+    .catch((e) => { console.error('[sync details] API-Football', (e as Error).message); return 0 })
+
+  // Dự phòng: trận sắp đá / đang đá chưa có đội hình (API-Football hết quota hoặc không có trận) → lấy từ ESPN
+  const { data: have } = await db.from('match_details').select('match_id').in('match_id', ms.map((m) => m.id)).not('lineups', 'is', null)
+  const missing = ms.filter((m) => (m.status === 'TIMED' || m.status === 'SCHEDULED' ? Date.parse(m.utc_date) - now <= 36e5 : LIVE.includes(m.status))
+    && !have?.some((h) => h.match_id === m.id))
+  if (!missing.length) return synced
+  const { data: teams } = await db.from('teams').select('id, name').in('id', missing.flatMap((m) => [m.home_team_id, m.away_team_id]))
+  const names = (id: number, short: string) => [short, teams?.find((t) => t.id === id)?.name ?? '']
+  const lineups = await espnLineups(missing.map((m) => ({ ...m, home: names(m.home_team_id, m.home_team), away: names(m.away_team_id, m.away_team) })))
+  await upsert(db, 'match_details', [...lineups].map(([match_id, l]) => ({ match_id, lineups: l, updated_at: iso(Date.now()) })), ['match_id'])
+  return synced + lineups.size
+}
+
+async function syncApifDetails(db: Admin, ms: { id: number; apif_id: number | null; utc_date: string; status: string; competition_code: string; home_team: string; away_team: string; home_team_id: number; away_team_id: number; details: unknown }[]) {
+  const now = Date.now()
+  const iso = (ms: number) => new Date(ms).toISOString()
   // Cần chi tiết: đang đá; sắp đá ≤ 60' (đã công bố đội hình); đã kết thúc nhưng chưa lấy số liệu cuối
   const kickoff = (m: { utc_date: string }) => Date.parse(m.utc_date)
   const want = ms.filter((m) => {
