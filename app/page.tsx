@@ -71,7 +71,7 @@ async function Scores({ searchParams }: Pick<PageProps<'/'>, 'searchParams'>) {
         </section>
       )}
 
-      <p className="text-sm italic text-chalk-400">Tỉ số in nghiêng màu đỏ ở cuối dòng là dự đoán trước trận: có chữ AI là nhận định của Claude, còn lại là mô hình thống kê.</p>
+      <p className="text-sm italic text-chalk-400">tỉ số in nghiêng màu đỏ ở cuối dòng là dự đoán trước trận: có chữ AI là nhận định của mô hình AI, còn lại là mô hình thống kê.</p>
       {data.length ? (
         <MatchList key={`${c}-${date}`} initial={data} grouped={c !== 'VN'} />
       ) : (

@@ -53,7 +53,7 @@ export function AiPreview({ ai, m }: { ai: AiPrediction; m: Match }) {
           {exact ? 'AI đoán đúng tỉ số.' : outcome ? 'AI đoán đúng kết quả thắng/hoà/thua.' : 'Kết quả khác nhận định của AI.'}
         </p>
       )}
-      <p className="mt-2 text-xs italic text-chalk-500">Do Claude (Anthropic) viết từ số liệu của ScoreHub trước giờ bóng lăn. Chỉ để tham khảo, có thể sai.</p>
+      <p className="mt-2 text-xs italic text-chalk-500">Do mô hình AI {ai.model} viết từ số liệu của ScoreHub trước giờ bóng lăn. Chỉ để tham khảo, có thể sai.</p>
     </section>
   )
 }
