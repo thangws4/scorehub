@@ -2,6 +2,7 @@ import type { Metadata, Viewport } from 'next'
 import Link from 'next/link'
 import { Anton, Newsreader } from 'next/font/google'
 import { Ball, Search } from '@/components/icons'
+import { AccountLink } from '@/components/account'
 import { Dateline, NotificationBell } from '@/components/user'
 import './globals.css'
 
@@ -38,6 +39,7 @@ export default function RootLayout({ children }: LayoutProps<'/'>) {
                 <button aria-label="Tìm" className="px-1 text-base text-chalk-100 hover:text-bulb"><Search /></button>
               </form>
               <NotificationBell />
+              <AccountLink />
             </span>
           </div>
           {/* Măng-sét + mục lục: chung một hàng trên màn hình rộng */}

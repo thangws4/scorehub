@@ -40,6 +40,9 @@ export const Swap = (p: P) => (
 export const Calendar = (p: P) => (
   <svg viewBox="0 0 24 24" {...base(p)} {...line}><rect x="3.5" y="5" width="17" height="15" /><path d="M3.5 10h17M8 3v4M16 3v4" /></svg>
 )
+export const Person = (p: P) => (
+  <svg viewBox="0 0 24 24" {...base(p)} {...line}><circle cx="12" cy="8" r="4" /><path d="M4 20.5c1.2-4 4.3-6 8-6s6.8 2 8 6" /></svg>
+)
 export const Search = (p: P) => (
   <svg viewBox="0 0 24 24" {...base(p)} {...line}><circle cx="10.5" cy="10.5" r="6.5" /><path d="M15.5 15.5L21 21" /></svg>
 )
