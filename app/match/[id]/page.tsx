@@ -3,12 +3,16 @@ import { Suspense } from 'react'
 import { MatchDetails } from '@/components/details'
 import { Vote } from '@/components/vote'
 import { AiPreview, type AiPrediction } from '@/components/ai'
+import { AiButton } from '@/components/ai-button'
 import { MatchList, Scoreboard } from '@/components/live'
 import type { Details } from '@/lib/apif'
 import { PredictionBar, pct } from '@/components/ui'
 import { predict } from '@/lib/predict'
 import { supabase, type Match } from '@/lib/supabase'
 import { Check, Cross, Target } from '@/components/icons'
+
+// Nút "Tạo nhận định AI" chạy server action gọi model (10–30 giây)
+export const maxDuration = 60
 
 export default function MatchPage({ params }: PageProps<'/match/[id]'>) {
   return (
@@ -50,7 +54,7 @@ async function Detail({ params }: Pick<PageProps<'/match/[id]'>, 'params'>) {
       <MatchDetails matchId={m.id} initial={details} names={{ home: m.home_team, away: m.away_team }} />
 
       <aside className="space-y-6 lg:sticky lg:top-4 lg:self-start">
-      {ai && <AiPreview ai={ai} m={m} />}
+      {ai ? <AiPreview ai={ai} m={m} /> : (m.status === 'SCHEDULED' || m.status === 'TIMED') && <AiButton matchId={m.id} />}
       <Vote matchId={m.id} open={m.status === 'SCHEDULED' || m.status === 'TIMED'} home={m.home_team} away={m.away_team} />
       <section className="border border-frame p-4">
         <h2 className="text-2xl">Dự đoán tỉ số</h2>

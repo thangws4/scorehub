@@ -6,7 +6,7 @@ Tỉ số bóng đá trực tiếp + dự đoán tỉ số, viết bằng **Next
 |---|---|
 | Tỉ số trực tiếp | `/api/sync` đồng bộ vào bảng `matches` → trình duyệt nhận thay đổi qua Supabase Realtime |
 | Giải đấu | Ngoại hạng Anh, La Liga, Serie A, Bundesliga, Ligue 1, **C1**, **World Cup** (football-data.org) · **C2**, **C3**, **ĐT Việt Nam** (TheSportsDB) |
-| Nhận định AI | LLM qua chuẩn OpenAI-compatible: mặc định Google Gemini (`gemini-3.8-flash`, gói miễn phí), đổi sang Groq/OpenRouter bằng `AI_BASE_URL` + `AI_MODEL`; hoặc Claude nếu chỉ đặt `ANTHROPIC_API_KEY`. Model đọc hồ sơ số liệu từ DB (BXH, phong độ, sân nhà/khách, đối đầu, vua phá lưới, mốc Poisson, tin tức) và trả JSON đúng schema: tỉ số, xác suất 1X2, cả hai đội ghi bàn, trên 2,5 bàn, yếu tố then chốt, nhận định tiếng Việt. Mỗi trận một lần, trong 36 giờ trước giờ bóng lăn. Xem thử hồ sơ: `npm run sync -- "source=ai&dry=1"` |
+| Nhận định AI | LLM qua chuẩn OpenAI-compatible: mặc định Google Gemini (`gemini-3.8-flash`, gói miễn phí), đổi sang Groq/OpenRouter bằng `AI_BASE_URL` + `AI_MODEL`; hoặc Claude nếu chỉ đặt `ANTHROPIC_API_KEY`. Model đọc hồ sơ số liệu từ DB (BXH, phong độ, sân nhà/khách, đối đầu, vua phá lưới, mốc Poisson, tin tức) và trả JSON đúng schema: tỉ số, xác suất 1X2, cả hai đội ghi bàn, trên 2,5 bàn, yếu tố then chốt, nhận định tiếng Việt. Người dùng bấm nút "Tạo nhận định AI" ở trang trận (trước giờ bóng lăn); mỗi trận tạo một lần và lưu lại cho mọi người, giới hạn `AI_USER_DAILY_LIMIT` lần/người và `AI_DAILY_LIMIT` lần/hệ thống mỗi 24 giờ |
 | Dự đoán tỉ số | Mô hình Poisson tấn công/phòng ngự sân nhà–khách (hàm SQL `refresh_predictions`), chốt khi trận bắt đầu → so được dự đoán với kết quả |
 | Yêu thích | Theo dõi đội bằng tài khoản ẩn danh (không cần đăng ký) |
 | Thông báo | Trigger `notify_match_change` tạo thông báo (bắt đầu, bàn thắng, hết hiệp 1, kết thúc) → toast realtime + **Web Push** khi đã đóng tab |
@@ -74,7 +74,6 @@ select cron.schedule('sync-live', '* * * * *', $$ select sync('') $$);
 select cron.schedule('sync-tsdb', '*/10 * * * *', $$ select sync('?source=tsdb') $$);
 -- API-Football gói Free: 10 phút/lần (+ APIFOOTBALL_MAX_PER_RUN=3); gói trả phí: '* * * * *'
 select cron.schedule('sync-standings', '5 * * * *', $$ select sync('?source=standings') $$);
-select cron.schedule('sync-ai', '25 * * * *', $$ select public.sync('?source=ai') $$); -- cần ANTHROPIC_API_KEY
 select cron.schedule('sync-profiles', '15 * * * *', $$ select sync('?source=profiles') $$);
 select cron.schedule('sync-details', '*/10 * * * *', $$ select sync('?source=details') $$);
 -- mỗi giải 1 lần/ngày, lệch phút để không vượt 10 request/phút

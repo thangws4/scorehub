@@ -1,10 +1,9 @@
 import webpush from 'web-push'
 import { findFixture, toDetails, type ApifFixture } from '@/lib/apif'
 import { admin, apif, ensureProfile } from '@/lib/apif-api'
-import { aiConfigured, aiPredict, buildDossier } from '@/lib/ai-predict'
-import { LIVE, type Match } from '@/lib/supabase'
+import { LIVE } from '@/lib/supabase'
 
-// Cho phép chạy lâu: nhận định AI vài trận / lần có thể mất 1–2 phút
+// Cho phép chạy lâu: đồng bộ cả mùa một giải có thể mất vài chục giây
 export const maxDuration = 300
 
 // Thứ tự ưu tiên giải khi quota/chi phí có hạn (giải không có trong danh sách xếp cuối)
@@ -17,7 +16,6 @@ const RANK = ['CL', 'PL', 'PD', 'SA', 'BL1', 'FL1', 'EL', 'FAC', 'CDR', 'EFL', '
 //   /api/sync?source=tsdb        C2, C3, MLS, Saudi Pro League, cúp Anh & Tây Ban Nha, ĐT Việt Nam (TheSportsDB) — mỗi 5–15 phút
 //   /api/sync?source=details     đội hình ra sân, diễn biến, thống kê, điểm cầu thủ (API-Football) — mỗi 1–5 phút;
 //                                không gọi API nếu không có trận nào đang/sắp/vừa đá
-//   /api/sync?source=ai          nhận định AI (Claude) cho trận sắp đá trong 36 giờ, tối đa AI_MAX_PER_RUN trận — mỗi giờ
 //   /api/sync?source=profiles    ảnh + hồ sơ cho cầu thủ ghi nhiều bàn chưa có (API-Football, 1 request/cầu thủ) — mỗi giờ
 
 const FD = 'https://api.football-data.org/v4'
@@ -283,37 +281,6 @@ async function syncDetails(db: Admin) {
   return synced
 }
 
-// Nhận định AI cho trận sắp đá trong 36 giờ chưa có nhận định (mỗi trận một lần, không sửa sau đó)
-async function aiQueue(db: Admin) {
-  const now = Date.now()
-  const { data, error } = await db.from('matches').select('*, ai:ai_predictions(match_id)')
-    .in('status', ['SCHEDULED', 'TIMED'])
-    .gte('utc_date', new Date(now).toISOString()).lte('utc_date', new Date(now + 36 * 36e5).toISOString())
-  if (error) throw error
-  const rank = (m: Match) => { const i = RANK.indexOf(m.competition_code); return i < 0 ? RANK.length : i }
-  return (data as (Match & { ai: unknown })[])
-    .filter((m) => !m.ai || (Array.isArray(m.ai) && !m.ai.length))
-    .sort((a, b) => rank(a) - rank(b) || a.utc_date.localeCompare(b.utc_date))
-    .slice(0, Number(process.env.AI_MAX_PER_RUN) || 5)
-}
-
-async function syncAi(db: Admin) {
-  if (!aiConfigured()) throw new Error('Chưa cấu hình AI_API_KEY (Gemini/Groq/…) hoặc ANTHROPIC_API_KEY')
-  const todo = await aiQueue(db)
-  let done = 0
-  for (const m of todo) {
-    try {
-      const row = await aiPredict(db, m)
-      const { error } = await db.from('ai_predictions').insert(row)
-      if (error) throw error
-      done++
-    } catch (e) {
-      console.error('[ai]', m.id, (e as Error).message) // lỗi một trận không chặn các trận khác
-    }
-  }
-  return done
-}
-
 // Tải trước ảnh + hồ sơ cho cầu thủ ghi nhiều bàn nhất chưa có hồ sơ (1 request/cầu thủ)
 async function syncProfiles(db: Admin) {
   const { data: done } = await db.from('player_profiles').select('player_id')
@@ -363,16 +330,10 @@ export async function GET(req: Request) {
 
   try {
     const db = admin()
-    // Xem thử hồ sơ gửi cho Claude (không gọi API, không tốn tiền)
-    if (params.get('source') === 'ai' && params.get('dry')) {
-      const [m] = await aiQueue(db)
-      return new Response(m ? await buildDossier(db, m) : 'Không có trận nào chờ nhận định', { headers: { 'content-type': 'text/plain; charset=utf-8' } })
-    }
     const synced = code ? await syncCompetition(db, code)
       : params.get('source') === 'tsdb' ? await syncTsdb(db)
       : params.get('source') === 'details' ? await syncDetails(db)
       : params.get('source') === 'profiles' ? await syncProfiles(db)
-      : params.get('source') === 'ai' ? await syncAi(db)
       : params.get('source') === 'standings' ? await syncAllStandings(db)
       : await syncLive(db)
     const { error } = await db.rpc('refresh_predictions')
