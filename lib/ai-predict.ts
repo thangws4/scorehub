@@ -142,9 +142,48 @@ export async function buildDossier(db: Admin, m: Match) {
   return lines.join('\n')
 }
 
-// Gọi Claude, trả về bản ghi để lưu vào ai_predictions
+// ---- Nhà cung cấp OpenAI-compatible (Google Gemini, Groq, OpenRouter…) ----
+// Mặc định Google Gemini (gói miễn phí dùng được các model Flash); đổi AI_BASE_URL + AI_MODEL để dùng hãng khác
+export const AI_BASE_URL = (process.env.AI_BASE_URL || 'https://generativelanguage.googleapis.com/v1beta/openai').replace(/\/$/, '')
+export const AI_MODEL = process.env.AI_MODEL || 'gemini-3.8-flash'
+export const aiConfigured = () => !!(process.env.AI_API_KEY || process.env.ANTHROPIC_API_KEY)
+
+// Model đôi khi bọc JSON trong ```json … ``` → bóc ra trước khi parse
+export const parseJson = (s: string) => JSON.parse(s.trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '')) as AiRaw
+
+async function callOpenAICompatible(prompt: string) {
+  const call = (responseFormat: object, extra = '') =>
+    fetch(`${AI_BASE_URL}/chat/completions`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', authorization: `Bearer ${process.env.AI_API_KEY}` },
+      body: JSON.stringify({
+        model: AI_MODEL,
+        messages: [{ role: 'system', content: SYSTEM + extra }, { role: 'user', content: prompt }],
+        response_format: responseFormat,
+      }),
+    })
+  // JSON theo schema; hãng/model nào không hỗ trợ (4xx) thì lùi về JSON thường + mô tả khoá trong prompt
+  let res = await call({ type: 'json_schema', json_schema: { name: 'match_prediction', strict: true, schema: SCHEMA } })
+  if (res.status >= 400 && res.status < 500 && res.status !== 401 && res.status !== 429) {
+    res = await call({ type: 'json_object' }, `\n\nTrả về đúng một object JSON với các khoá: ${Object.entries(SCHEMA.properties).map(([k, v]) => `${k} (${'description' in v ? v.description : v.type})`).join('; ')}. confidence là một trong "low", "medium", "high".`)
+  }
+  if (!res.ok) throw new Error(`${AI_MODEL}: HTTP ${res.status} ${(await res.text()).slice(0, 200)}`)
+  const data = await res.json() as { model?: string; choices?: { message?: { content?: string }; finish_reason?: string }[]; usage?: { prompt_tokens?: number; completion_tokens?: number } }
+  const choice = data.choices?.[0]
+  if (!choice?.message?.content) throw new Error(`${AI_MODEL}: không có nội dung (${choice?.finish_reason ?? 'không rõ'})`)
+  if (choice.finish_reason === 'length') throw new Error(`${AI_MODEL}: câu trả lời bị cắt do giới hạn độ dài`)
+  console.log('[ai]', data.model ?? AI_MODEL, `in ${data.usage?.prompt_tokens ?? '?'} / out ${data.usage?.completion_tokens ?? '?'} tokens`)
+  return { model: data.model ?? AI_MODEL, raw: parseJson(choice.message.content) }
+}
+
+// Tạo nhận định: có AI_API_KEY thì dùng nhà cung cấp OpenAI-compatible (mặc định Gemini), nếu không thì Claude
 export async function aiPredict(db: Admin, m: Match) {
   const dossier = await buildDossier(db, m)
+  const prompt = `Hồ sơ trận đấu:\n\n${dossier}\n\nHãy đưa ra nhận định và dự đoán cho trận này.`
+  if (process.env.AI_API_KEY) {
+    const { model, raw } = await callOpenAICompatible(prompt)
+    return { match_id: m.id, model, ...normalize(raw) }
+  }
   const client = new Anthropic()
   const useFallback = FALLBACK_MODELS.includes(PREDICT_MODEL)
   const res = await client.beta.messages.create({
@@ -154,7 +193,7 @@ export async function aiPredict(db: Admin, m: Match) {
     ...(useFallback ? { betas: ['server-side-fallback-2026-07-01'], fallbacks: 'default' as const } : {}),
     output_config: { effort: 'medium', format: { type: 'json_schema', schema: SCHEMA } },
     system: SYSTEM,
-    messages: [{ role: 'user', content: `Hồ sơ trận đấu:\n\n${dossier}\n\nHãy đưa ra nhận định và dự đoán cho trận này.` }],
+    messages: [{ role: 'user', content: prompt }],
   })
   if (res.stop_reason === 'refusal') throw new Error(`Model từ chối (${res.stop_details?.category ?? 'không rõ'})`)
   if (res.stop_reason === 'max_tokens') throw new Error('Hết max_tokens trước khi trả lời xong')

@@ -1,7 +1,7 @@
 import webpush from 'web-push'
 import { findFixture, toDetails, type ApifFixture } from '@/lib/apif'
 import { admin, apif, ensureProfile } from '@/lib/apif-api'
-import { aiPredict, buildDossier } from '@/lib/ai-predict'
+import { aiConfigured, aiPredict, buildDossier } from '@/lib/ai-predict'
 import { LIVE, type Match } from '@/lib/supabase'
 
 // Cho phép chạy lâu: nhận định AI vài trận / lần có thể mất 1–2 phút
@@ -298,7 +298,7 @@ async function aiQueue(db: Admin) {
 }
 
 async function syncAi(db: Admin) {
-  if (!process.env.ANTHROPIC_API_KEY) throw new Error('Chưa cấu hình ANTHROPIC_API_KEY')
+  if (!aiConfigured()) throw new Error('Chưa cấu hình AI_API_KEY (Gemini/Groq/…) hoặc ANTHROPIC_API_KEY')
   const todo = await aiQueue(db)
   let done = 0
   for (const m of todo) {
