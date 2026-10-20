@@ -1,36 +1,84 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# ⚽ ScoreHub
 
-## Getting Started
+Tỉ số bóng đá trực tiếp + dự đoán tỉ số, viết bằng **Next.js 16** (App Router, Cache Components) và **Supabase** (Postgres, Realtime, Anonymous Auth).
 
-First, run the development server:
+| Tính năng | Cách làm |
+|---|---|
+| Tỉ số trực tiếp | `/api/sync` đồng bộ vào bảng `matches` → trình duyệt nhận thay đổi qua Supabase Realtime |
+| Giải đấu | Ngoại hạng Anh, La Liga, Serie A, Bundesliga, Ligue 1, **C1**, **World Cup** (football-data.org) · **C2**, **C3**, **ĐT Việt Nam** (TheSportsDB) |
+| Dự đoán tỉ số | Mô hình Poisson tấn công/phòng ngự sân nhà–khách (hàm SQL `refresh_predictions`), chốt khi trận bắt đầu → so được dự đoán với kết quả |
+| Yêu thích | Theo dõi đội bằng tài khoản ẩn danh (không cần đăng ký) |
+| Thông báo | Trigger `notify_match_change` tạo thông báo (bắt đầu, bàn thắng, hết hiệp 1, kết thúc) → toast realtime + **Web Push** khi đã đóng tab |
+| Tin tức / chuyển nhượng | RSS VnExpress, Thanh Niên, Tuổi Trẻ, Dân Trí (cache vài phút); lọc chuyển nhượng theo từ khoá |
+| Cầu thủ | Đội hình, thông tin cầu thủ, vua phá lưới, tìm kiếm |
+
+## Chạy local
+
+Cần Node 22+, Docker, Supabase CLI.
 
 ```bash
-npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
+npm install
+npx supabase start          # Postgres + Realtime + Auth local, tự chạy migration + seed mẫu
+cp .env.example .env.local  # điền key từ `npx supabase status -o env`, VAPID từ `npx web-push generate-vapid-keys`
+npm run dev                 # http://localhost:3000
+npm test                    # test mô hình dự đoán + parser RSS
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+Seed (`supabase/seed.sql`) là **dữ liệu mẫu** tính theo giờ hiện tại để có trận đang đá/sắp đá; `npx supabase db reset` để tạo lại.
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+Đồng bộ dữ liệu thật thủ công:
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+```bash
+npm run sync                      # tỉ số hôm qua → mai
+npm run sync -- competition=PL    # cả mùa + đội hình + vua phá lưới (PL, PD, SA, BL1, FL1, CL, WC)
+npm run sync -- source=tsdb       # C2, C3, ĐT Việt Nam
+```
 
-## Learn More
+Mỗi lệnh `competition=` tốn 3 request; gói miễn phí giới hạn 10 request/phút. Dev server chạy cổng khác thì đặt `SITE` (PowerShell: `$env:SITE="http://localhost:3001"`).
 
-To learn more about Next.js, take a look at the following resources:
+## Nguồn dữ liệu & giới hạn
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+- **football-data.org** (gói miễn phí): 5 giải VĐQG, C1, World Cup; 10 request/phút. C2/C3 cần gói trả phí của họ.
+- **TheSportsDB**: key `123` là key thử nghiệm — chỉ trả vài trận mỗi truy vấn. Dùng key Patreon (`THESPORTSDB_KEY`) để có đủ lịch C2, C3, ĐT Việt Nam.
+- ID của TheSportsDB lưu **âm** để không trùng football-data, nên cùng một CLB ở hai nguồn là hai đội khác nhau.
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
+## Triển khai
 
-## Deploy on Vercel
+1. Tạo project Supabase → chạy `npx supabase link` rồi `npx supabase db push`.
+2. Supabase Dashboard → Authentication → bật **Anonymous sign-ins** (nên bật thêm CAPTCHA để chống spam).
+3. Deploy lên Vercel (hoặc bất kỳ nơi nào chạy Next.js), khai báo các biến trong `.env.example`.
+4. Lên lịch đồng bộ bằng `pg_cron` + `pg_net` trong Supabase (SQL Editor). Thay `<SITE>` và `<CRON_SECRET>`:
 
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
+```sql
+create extension if not exists pg_cron;
+create extension if not exists pg_net;
 
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+create or replace function sync(path text) returns void language sql as $$
+  select net.http_get('https://<SITE>/api/sync' || path,
+    headers := jsonb_build_object('Authorization', 'Bearer <CRON_SECRET>'),
+    timeout_milliseconds := 60000);
+$$;
+
+select cron.schedule('sync-live', '* * * * *', $$ select sync('') $$);
+select cron.schedule('sync-tsdb', '*/10 * * * *', $$ select sync('?source=tsdb') $$);
+-- mỗi giải 1 lần/ngày, lệch phút để không vượt 10 request/phút
+select cron.schedule('sync-' || c, (i * 2) || ' 3 * * *', format($$ select sync('?competition=%s') $$, c))
+from unnest(array['PL','PD','SA','BL1','FL1','CL','WC']) with ordinality as t(c, i);
+```
+
+## Cấu trúc
+
+```
+app/
+  page.tsx               tỉ số theo ngày + lọc giải (C1, C2, C3, WC, ĐT Việt Nam…)
+  match/[id]             chi tiết trận, dự đoán, đối đầu
+  team/[id]              thông tin đội, lịch, đội hình, nút theo dõi
+  player/[id], players   cầu thủ, vua phá lưới, tìm kiếm
+  news                   tin thể thao / chuyển nhượng (RSS)
+  favorites, notifications
+  api/sync/route.ts      đồng bộ football-data + TheSportsDB, gửi Web Push
+components/              live.tsx (Realtime), user.tsx (yêu thích, chuông, push), ui.tsx
+lib/                     supabase.ts, predict.ts, news.ts (+ *.test.ts)
+supabase/migrations      schema, RLS, refresh_predictions, trigger thông báo
+public/sw.js             service worker nhận push
+```

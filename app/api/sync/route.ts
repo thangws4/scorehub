@@ -1,0 +1,208 @@
+import { createClient } from '@supabase/supabase-js'
+import webpush from 'web-push'
+
+// Đồng bộ dữ liệu. Gọi bằng cron với header `Authorization: Bearer $CRON_SECRET`:
+//   /api/sync                    tỉ số các trận hôm qua → ngày mai (football-data, 1 request) — chạy mỗi phút
+//   /api/sync?competition=PL     cả mùa giải + đội hình + vua phá lưới của 1 giải (football-data, 3 request) — mỗi ngày
+//   /api/sync?source=tsdb        C2, C3, ĐT Việt Nam (TheSportsDB) — mỗi 5–15 phút
+
+const FD = 'https://api.football-data.org/v4'
+const TSDB = `https://www.thesportsdb.com/api/v1/json/${process.env.THESPORTSDB_KEY || '123'}`
+// TheSportsDB league id → mã giải hiển thị. 4481 = Europa League, 5071 = Conference League
+const TSDB_LEAGUES: Record<string, string> = { 4481: 'EL', [process.env.TSDB_CONFERENCE_ID || '5071']: 'UECL' }
+const TSDB_TEAMS = ['140161'] // ĐT Việt Nam
+
+type Row = Record<string, unknown>
+type FdTeam = { id: number | null; name: string; shortName?: string; crest?: string }
+type FdMatch = {
+  id: number; utcDate: string; status: string
+  competition: { code: string; name: string }
+  homeTeam: FdTeam; awayTeam: FdTeam
+  score: { fullTime: { home: number | null; away: number | null } }
+}
+type FdPerson = { id: number; name: string; position?: string; section?: string; dateOfBirth?: string; nationality?: string }
+type TsdbEvent = {
+  idEvent: string; strTimestamp: string; idLeague: string; strLeague: string; strStatus: string | null
+  idHomeTeam: string; idAwayTeam: string; strHomeTeam: string; strAwayTeam: string
+  strHomeTeamBadge: string | null; strAwayTeamBadge: string | null
+  intHomeScore: string | null; intAwayScore: string | null
+}
+
+const TSDB_STATUS: Record<string, string> = {
+  NS: 'TIMED', 'Not Started': 'TIMED', TBD: 'TIMED', '1H': 'IN_PLAY', '2H': 'IN_PLAY', LIVE: 'IN_PLAY',
+  HT: 'PAUSED', BT: 'PAUSED', ET: 'EXTRA_TIME', P: 'PENALTY_SHOOTOUT', FT: 'FINISHED', AET: 'FINISHED',
+  PEN: 'FINISHED', 'Match Finished': 'FINISHED', PST: 'POSTPONED', CANC: 'CANCELLED', ABD: 'SUSPENDED',
+}
+
+const admin = () =>
+  createClient(process.env.NEXT_PUBLIC_SUPABASE_URL!, process.env.SUPABASE_SECRET_KEY!, {
+    auth: { persistSession: false },
+  })
+type Admin = ReturnType<typeof admin>
+
+async function getJson<T>(url: string, headers?: HeadersInit): Promise<T> {
+  const res = await fetch(url, { headers })
+  if (!res.ok) throw new Error(`${url}: HTTP ${res.status}`)
+  return res.json()
+}
+const fd = <T,>(path: string) => getJson<T>(FD + path, { 'X-Auth-Token': process.env.FOOTBALL_DATA_API_KEY ?? '' })
+
+async function upsert(db: Admin, table: string, rows: Row[]) {
+  if (!rows.length) return
+  const unique = [...new Map(rows.map((r) => [r.id, r])).values()] // tránh trùng id trong cùng 1 lệnh upsert
+  const { error } = await db.from(table).upsert(unique)
+  if (error) throw new Error(`${table}: ${error.message}`)
+}
+
+function fdRows(matches: FdMatch[]) {
+  const ok = matches.filter((m) => m.homeTeam.id && m.awayTeam.id) // bỏ trận chưa rõ đội (vòng loại trực tiếp)
+  const team = (t: FdTeam) => ({ id: t.id, name: t.name, short_name: t.shortName ?? t.name, crest: t.crest ?? null })
+  return {
+    teams: ok.flatMap((m) => [team(m.homeTeam), team(m.awayTeam)]),
+    matches: ok.map((m) => ({
+      id: m.id,
+      competition: m.competition.name,
+      competition_code: m.competition.code,
+      utc_date: m.utcDate,
+      status: m.status,
+      home_team_id: m.homeTeam.id,
+      away_team_id: m.awayTeam.id,
+      home_team: m.homeTeam.shortName ?? m.homeTeam.name,
+      away_team: m.awayTeam.shortName ?? m.awayTeam.name,
+      home_crest: m.homeTeam.crest ?? null,
+      away_crest: m.awayTeam.crest ?? null,
+      home_score: m.score.fullTime.home,
+      away_score: m.score.fullTime.away,
+    })),
+  }
+}
+
+// ID của TheSportsDB được lưu âm để không bao giờ trùng với ID của football-data.
+// ponytail: cùng một CLB ở 2 nguồn là 2 đội khác nhau (theo dõi Man Utd ở PL không nhận thông báo trận C2); cần bảng ánh xạ id nếu muốn gộp.
+function tsdbRows(events: TsdbEvent[]) {
+  const num = (s: string | null) => (s === null || s === '' ? null : Number(s))
+  return {
+    teams: events.flatMap((e) => [
+      { id: -Number(e.idHomeTeam), name: e.strHomeTeam, short_name: e.strHomeTeam, crest: e.strHomeTeamBadge },
+      { id: -Number(e.idAwayTeam), name: e.strAwayTeam, short_name: e.strAwayTeam, crest: e.strAwayTeamBadge },
+    ]),
+    matches: events.map((e) => ({
+      id: -Number(e.idEvent),
+      competition: e.strLeague,
+      competition_code: TSDB_LEAGUES[e.idLeague] ?? `TSDB${e.idLeague}`,
+      utc_date: e.strTimestamp.endsWith('Z') ? e.strTimestamp : `${e.strTimestamp}Z`,
+      status: TSDB_STATUS[e.strStatus ?? ''] ?? (num(e.intHomeScore) === null ? 'TIMED' : 'FINISHED'),
+      home_team_id: -Number(e.idHomeTeam),
+      away_team_id: -Number(e.idAwayTeam),
+      home_team: e.strHomeTeam,
+      away_team: e.strAwayTeam,
+      home_crest: e.strHomeTeamBadge,
+      away_crest: e.strAwayTeamBadge,
+      home_score: num(e.intHomeScore),
+      away_score: num(e.intAwayScore),
+    })),
+  }
+}
+
+async function syncLive(db: Admin) {
+  const day = (n: number) => new Date(Date.now() + n * 864e5).toISOString().slice(0, 10)
+  const { matches } = await fd<{ matches: FdMatch[] }>(`/matches?dateFrom=${day(-1)}&dateTo=${day(1)}`)
+  const rows = fdRows(matches)
+  await upsert(db, 'teams', rows.teams)
+  await upsert(db, 'matches', rows.matches)
+  return rows.matches.length
+}
+
+async function syncCompetition(db: Admin, code: string) {
+  const { matches } = await fd<{ matches: FdMatch[] }>(`/competitions/${code}/matches`)
+  const rows = fdRows(matches)
+  await upsert(db, 'teams', rows.teams)
+  await upsert(db, 'matches', rows.matches)
+
+  type FdTeamFull = FdTeam & { venue?: string; founded?: number; website?: string; coach?: { name?: string }; squad?: FdPerson[] }
+  const { teams } = await fd<{ teams: FdTeamFull[] }>(`/competitions/${code}/teams`)
+  await upsert(db, 'teams', teams.map((t) => ({
+    id: t.id, name: t.name, short_name: t.shortName ?? t.name, crest: t.crest ?? null,
+    venue: t.venue ?? null, founded: t.founded ?? null, website: t.website ?? null, coach: t.coach?.name ?? null,
+  })))
+  await upsert(db, 'players', teams.flatMap((t) => (t.squad ?? []).map((p) => ({
+    id: p.id, team_id: t.id, name: p.name, position: p.position ?? null,
+    date_of_birth: p.dateOfBirth ?? null, nationality: p.nationality ?? null,
+  }))))
+
+  // ponytail: số bàn lấy theo giải được đồng bộ gần nhất (cầu thủ đá cả PL và C1 sẽ bị ghi đè); cần bảng player_stats theo giải nếu muốn tách.
+  type Scorer = { player: FdPerson; team: { id: number }; goals: number; assists: number | null }
+  const { scorers } = await fd<{ scorers: Scorer[] }>(`/competitions/${code}/scorers?limit=50`)
+  await upsert(db, 'players', scorers.map((s) => ({
+    id: s.player.id, team_id: s.team.id, name: s.player.name, position: s.player.section ?? s.player.position ?? null,
+    date_of_birth: s.player.dateOfBirth ?? null, nationality: s.player.nationality ?? null,
+    goals: s.goals, assists: s.assists ?? 0,
+  })))
+  return rows.matches.length
+}
+
+async function syncTsdb(db: Admin) {
+  const urls = [
+    ...Object.keys(TSDB_LEAGUES).flatMap((id) => [`/eventsnextleague.php?id=${id}`, `/eventspastleague.php?id=${id}`]),
+    ...TSDB_TEAMS.flatMap((id) => [`/eventsnext.php?id=${id}`, `/eventslast.php?id=${id}`]),
+  ]
+  const results = await Promise.all(
+    urls.map((u) => getJson<{ events?: TsdbEvent[] | null; results?: TsdbEvent[] | null }>(TSDB + u)),
+  )
+  const events = results.flatMap((r) => r.events ?? r.results ?? []).filter((e) => e.idHomeTeam && e.idAwayTeam)
+  const rows = tsdbRows(events)
+  await upsert(db, 'teams', rows.teams)
+  await upsert(db, 'matches', rows.matches)
+  return rows.matches.length
+}
+
+// Gửi Web Push cho các thông báo mà trigger notify_match_change vừa tạo
+async function pushPending(db: Admin) {
+  const { data: pending } = await db.from('notifications').select('id, user_id, match_id, title, body').eq('pushed', false).limit(500)
+  if (!pending?.length) return 0
+  let sent = 0
+  if (process.env.VAPID_PRIVATE_KEY && process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY) {
+    webpush.setVapidDetails(
+      process.env.VAPID_SUBJECT || 'mailto:admin@example.com',
+      process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY,
+      process.env.VAPID_PRIVATE_KEY,
+    )
+    const { data: subs } = await db.from('push_subscriptions').select('endpoint, user_id, subscription')
+      .in('user_id', [...new Set(pending.map((n) => n.user_id))])
+    await Promise.all(pending.flatMap((n) => (subs ?? []).filter((s) => s.user_id === n.user_id).map((s) =>
+      webpush.sendNotification(s.subscription, JSON.stringify({ title: n.title, body: n.body, url: `/match/${n.match_id}` }))
+        .then(() => sent++)
+        .catch(async (e: { statusCode?: number }) => {
+          // 404/410 = trình duyệt đã huỷ đăng ký → xoá; lỗi khác chỉ ghi log
+          if (e.statusCode === 404 || e.statusCode === 410) await db.from('push_subscriptions').delete().eq('endpoint', s.endpoint)
+          else console.error('[push]', s.endpoint, e)
+        }),
+    )))
+  }
+  await db.from('notifications').update({ pushed: true }).in('id', pending.map((n) => n.id))
+  return sent
+}
+
+export async function GET(req: Request) {
+  const secret = process.env.CRON_SECRET
+  if (!secret || req.headers.get('authorization') !== `Bearer ${secret}`) {
+    return new Response('Unauthorized', { status: 401 })
+  }
+  const params = new URL(req.url).searchParams
+  const code = params.get('competition')
+  if (code && !/^[A-Z0-9]{2,5}$/.test(code)) return new Response('Bad competition code', { status: 400 })
+
+  try {
+    const db = admin()
+    const synced = code ? await syncCompetition(db, code)
+      : params.get('source') === 'tsdb' ? await syncTsdb(db)
+      : await syncLive(db)
+    const { error } = await db.rpc('refresh_predictions')
+    if (error) throw new Error(`refresh_predictions: ${error.message}`)
+    const pushed = await pushPending(db)
+    return Response.json({ synced, pushed })
+  } catch (e) {
+    console.error('[sync]', e)
+    return Response.json({ error: (e as Error).message }, { status: 502 })
+  }
+}
