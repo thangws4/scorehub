@@ -54,7 +54,9 @@ export function MatchList({ initial, grouped = true }: { initial: Match[]; group
 
 // Một dòng kết quả: giờ | đội nhà  3–1  đội khách | dự đoán (nghiêng, đỏ)
 function MatchRow({ m, showDate }: { m: Match; showDate: boolean }) {
-  const top = m.xg_home !== null && m.xg_away !== null ? predict(m.xg_home, m.xg_away).top[0] : null
+  // Ưu tiên tỉ số AI; chưa có thì dùng mô hình thống kê Poisson
+  const ai = m.ai ? { home: m.ai.home_goals, away: m.ai.away_goals } : null
+  const top = ai ?? (m.xg_home !== null && m.xg_away !== null ? predict(m.xg_home, m.xg_away).top[0] : null)
   const done = m.status === 'FINISHED' && m.home_score !== null && m.away_score !== null
   const lost = (a: number | null, b: number | null) => done && a! < b!
   return (
@@ -76,7 +78,7 @@ function MatchRow({ m, showDate }: { m: Match; showDate: boolean }) {
           <span className="truncate">{m.away_team}</span>
         </span>
         <span className="text-right text-sm italic text-bulb">
-          {top && <><span className="sr-only">Dự đoán </span>{top.home}-{top.away}</>}
+          {top && <><span className="sr-only">{ai ? 'Dự đoán AI ' : 'Dự đoán '}</span>{ai && <span className="mr-0.5 text-[10px] not-italic font-bold" aria-hidden>AI</span>}{top.home}-{top.away}</>}
         </span>
       </Link>
     </li>

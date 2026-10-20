@@ -6,7 +6,7 @@ import { Ball, Stadium } from '@/components/icons'
 import { MatchList } from '@/components/live'
 import { Avatar, Crest, POSITIONS, age, positionGroup } from '@/components/ui'
 import { FavoriteButton } from '@/components/user'
-import { COMPETITIONS, supabase, type Player, type Team } from '@/lib/supabase'
+import { MATCH_COLS, COMPETITIONS, supabase, type Player, type Team } from '@/lib/supabase'
 
 export default function TeamPage({ params }: PageProps<'/team/[id]'>) {
   return (
@@ -27,8 +27,8 @@ async function TeamDetail({ params }: Pick<PageProps<'/team/[id]'>, 'params'>) {
   const now = new Date().toISOString()
   const [{ data: players }, { data: past }, { data: next }, { data: ranks }] = await Promise.all([
     supabase.from('players').select('*, profile:player_profiles(photo)').eq('team_id', id).returns<(Player & { profile: { photo: string | null } | null })[]>(),
-    supabase.from('matches').select('*').or(either).lt('utc_date', now).order('utc_date', { ascending: false }).limit(5),
-    supabase.from('matches').select('*').or(either).gte('utc_date', now).order('utc_date').limit(5),
+    supabase.from('matches').select(MATCH_COLS).or(either).lt('utc_date', now).order('utc_date', { ascending: false }).limit(5),
+    supabase.from('matches').select(MATCH_COLS).or(either).gte('utc_date', now).order('utc_date').limit(5),
     supabase.from('standings').select('competition_code, group_name, position, points').eq('team_id', id),
   ])
   const label = (code: string) => COMPETITIONS.find(([c]) => c === code)?.[1] ?? code

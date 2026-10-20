@@ -2,6 +2,7 @@ import { notFound } from 'next/navigation'
 import { Suspense } from 'react'
 import { MatchDetails } from '@/components/details'
 import { Vote } from '@/components/vote'
+import { AiPreview, type AiPrediction } from '@/components/ai'
 import { MatchList, Scoreboard } from '@/components/live'
 import type { Details } from '@/lib/apif'
 import { PredictionBar, pct } from '@/components/ui'
@@ -24,7 +25,7 @@ async function Detail({ params }: Pick<PageProps<'/match/[id]'>, 'params'>) {
   if (!m) notFound()
 
   const [a, b] = [m.home_team_id, m.away_team_id]
-  const [{ data: h2h }, { data: details }] = await Promise.all([
+  const [{ data: h2h }, { data: details }, { data: ai }] = await Promise.all([
     supabase
       .from('matches')
       .select('*')
@@ -34,6 +35,7 @@ async function Detail({ params }: Pick<PageProps<'/match/[id]'>, 'params'>) {
       .order('utc_date', { ascending: false })
       .limit(5),
     supabase.from('match_details').select('*').eq('match_id', m.id).maybeSingle<Details>(),
+    supabase.from('ai_predictions').select('*').eq('match_id', m.id).maybeSingle<AiPrediction>(),
   ])
 
   const p = m.xg_home !== null && m.xg_away !== null ? predict(m.xg_home, m.xg_away) : null
@@ -48,6 +50,7 @@ async function Detail({ params }: Pick<PageProps<'/match/[id]'>, 'params'>) {
       <MatchDetails matchId={m.id} initial={details} names={{ home: m.home_team, away: m.away_team }} />
 
       <aside className="space-y-6 lg:sticky lg:top-4 lg:self-start">
+      {ai && <AiPreview ai={ai} m={m} />}
       <Vote matchId={m.id} open={m.status === 'SCHEDULED' || m.status === 'TIMED'} home={m.home_team} away={m.away_team} />
       <section className="border border-frame p-4">
         <h2 className="text-2xl">Dự đoán tỉ số</h2>

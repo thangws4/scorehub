@@ -6,7 +6,7 @@ import { RatingBadge } from '@/components/details'
 import { MatchList } from '@/components/live'
 import { Avatar, Crest } from '@/components/ui'
 import type { PlayerRating } from '@/lib/apif'
-import { competitionLabel, supabase, type Match, type Team } from '@/lib/supabase'
+import { MATCH_COLS, competitionLabel, supabase, type Match, type Team } from '@/lib/supabase'
 
 export default function CompetitionPage({ params, searchParams }: PageProps<'/competition/[code]'>) {
   return (
@@ -29,7 +29,7 @@ async function Competition({ params, searchParams }: Pick<PageProps<'/competitio
   await connection() // vòng hiện tại tính theo thời điểm hiện tại
 
   const [{ data: matches }, { data: table }] = await Promise.all([
-    supabase.from('matches').select('*').eq('competition_code', code).order('utc_date').returns<Match[]>(),
+    supabase.from('matches').select(MATCH_COLS).eq('competition_code', code).order('utc_date').returns<Match[]>(),
     supabase.from('standings').select('group_name, position, team_id, played, goals_for, goals_against, points, team:teams(short_name, name, crest)')
       .eq('competition_code', code).order('group_name').order('position').returns<Standing[]>(),
   ])

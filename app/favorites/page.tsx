@@ -5,7 +5,7 @@ import { useEffect, useState } from 'react'
 import { MatchList } from '@/components/live'
 import { Crest } from '@/components/ui'
 import { FavoriteButton } from '@/components/user'
-import { supabase, type Match, type Team } from '@/lib/supabase'
+import { MATCH_COLS, supabase, type Match, type Team } from '@/lib/supabase'
 
 export default function FavoritesPage() {
   const [teams, setTeams] = useState<Team[] | null>(null)
@@ -22,7 +22,7 @@ export default function FavoritesPage() {
       const ids = list.map((t) => t.id).join(',')
       const { data: ms } = await supabase
         .from('matches')
-        .select('*')
+        .select(MATCH_COLS)
         .or(`home_team_id.in.(${ids}),away_team_id.in.(${ids})`)
         .gte('utc_date', new Date(Date.now() - 3 * 864e5).toISOString())
         .order('utc_date')

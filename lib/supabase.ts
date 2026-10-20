@@ -22,6 +22,7 @@ export type Match = {
   xg_home: number | null
   xg_away: number | null
   matchday: number | null
+  ai?: { home_goals: number; away_goals: number } | null // nhúng từ ai_predictions khi trang có select
 }
 
 export type Team = {
@@ -45,6 +46,9 @@ export type Player = {
   goals: number
   assists: number
 }
+
+// Cột nhúng tỉ số AI cho danh sách trận
+export const MATCH_COLS = '*, ai:ai_predictions(home_goals, away_goals)'
 
 export const LIVE = ['IN_PLAY', 'PAUSED', 'EXTRA_TIME', 'PENALTY_SHOOTOUT', 'LIVE']
 

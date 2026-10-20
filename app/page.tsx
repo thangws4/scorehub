@@ -8,7 +8,7 @@ import { Assist, Ball } from '@/components/icons'
 import { MatchList } from '@/components/live'
 import { Avatar } from '@/components/ui'
 import type { PlayerRating } from '@/lib/apif'
-import { COMPETITIONS, VIETNAM_ID, activeCompetitions, supabase, vnDay, type Match } from '@/lib/supabase'
+import { MATCH_COLS, COMPETITIONS, VIETNAM_ID, activeCompetitions, supabase, vnDay, type Match } from '@/lib/supabase'
 
 export default function Home({ searchParams }: PageProps<'/'>) {
   return (
@@ -26,7 +26,7 @@ async function Scores({ searchParams }: Pick<PageProps<'/'>, 'searchParams'>) {
   const date = /^\d{4}-\d{2}-\d{2}$/.test(raw) && !isNaN(Date.parse(raw)) ? raw : today
   const c = typeof sp.c === 'string' && COMPETITIONS.some(([code]) => code === sp.c) ? sp.c : ''
 
-  let query = supabase.from('matches').select('*').order('utc_date')
+  let query = supabase.from('matches').select(MATCH_COLS).order('utc_date')
   if (c === 'VN') {
     // ĐT Việt Nam đá thưa → hiện toàn bộ lịch/kết quả thay vì theo ngày
     query = query.or(`home_team_id.eq.${VIETNAM_ID},away_team_id.eq.${VIETNAM_ID}`)
@@ -71,7 +71,7 @@ async function Scores({ searchParams }: Pick<PageProps<'/'>, 'searchParams'>) {
         </section>
       )}
 
-      <p className="text-sm italic text-chalk-400">Tỉ số in nghiêng màu đỏ ở cuối dòng là dự đoán trước trận.</p>
+      <p className="text-sm italic text-chalk-400">Tỉ số in nghiêng màu đỏ ở cuối dòng là dự đoán trước trận: có chữ AI là nhận định của Claude, còn lại là mô hình thống kê.</p>
       {data.length ? (
         <MatchList key={`${c}-${date}`} initial={data} grouped={c !== 'VN'} />
       ) : (

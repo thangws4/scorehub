@@ -29,3 +29,26 @@ export function predict(xgHome: number, xgAway: number, maxGoals = 7) {
     top: scores.slice(0, 5).map((s) => ({ ...s, p: s.p / total })),
   }
 }
+
+// ---- Chuẩn hoá đầu ra của model ----
+export type AiRaw = {
+  home_goals: number; away_goals: number; p_home: number; p_draw: number; p_away: number
+  p_btts: number; p_over25: number; confidence: 'low' | 'medium' | 'high'; key_factors: string[]; preview: string
+}
+const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, Math.round(Number(v) || 0)))
+
+// Kẹp vào khoảng hợp lệ; 3 xác suất thắng/hoà/thua cộng đúng 100 (phần dư dồn vào khả năng lớn nhất)
+export function normalize(raw: AiRaw) {
+  const three = [clamp(raw.p_home, 0, 100), clamp(raw.p_draw, 0, 100), clamp(raw.p_away, 0, 100)]
+  const sum = three.reduce((a, b) => a + b, 0) || 1
+  const scaled = three.map((p) => Math.round((p / sum) * 100))
+  scaled[scaled.indexOf(Math.max(...scaled))] += 100 - scaled.reduce((a, b) => a + b, 0)
+  return {
+    home_goals: clamp(raw.home_goals, 0, 9), away_goals: clamp(raw.away_goals, 0, 9),
+    p_home: scaled[0], p_draw: scaled[1], p_away: scaled[2],
+    p_btts: clamp(raw.p_btts, 0, 100), p_over25: clamp(raw.p_over25, 0, 100),
+    confidence: (['low', 'medium', 'high'] as const).includes(raw.confidence) ? raw.confidence : 'low',
+    factors: (raw.key_factors ?? []).map(String).filter(Boolean).slice(0, 5),
+    preview: String(raw.preview ?? '').trim(),
+  }
+}

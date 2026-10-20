@@ -8,7 +8,7 @@ import { MatchList } from '@/components/live'
 import { Crest, age, positionVi } from '@/components/ui'
 import { ensureProfile } from '@/lib/apif-api'
 import { totals, type PlayerRating } from '@/lib/apif'
-import { supabase, vnDay, type Match, type Player, type Team } from '@/lib/supabase'
+import { MATCH_COLS, supabase, vnDay, type Match, type Player, type Team } from '@/lib/supabase'
 
 export default function PlayerPage({ params }: PageProps<'/player/[id]'>) {
   return (
@@ -41,8 +41,8 @@ async function PlayerDetail({ params }: Pick<PageProps<'/player/[id]'>, 'params'
   const now = new Date().toISOString()
   const [{ data: mates }, { data: past }, { data: next }, { data: played }] = await Promise.all([
     supabase.from('players').select('id, name, position, goals').eq('team_id', teamId).neq('id', p.id).order('goals', { ascending: false }).order('name'),
-    supabase.from('matches').select('*').or(either).lt('utc_date', now).order('utc_date', { ascending: false }).limit(3),
-    supabase.from('matches').select('*').or(either).gte('utc_date', now).order('utc_date').limit(3),
+    supabase.from('matches').select(MATCH_COLS).or(either).lt('utc_date', now).order('utc_date', { ascending: false }).limit(3),
+    supabase.from('matches').select(MATCH_COLS).or(either).gte('utc_date', now).order('utc_date').limit(3),
     // Các trận đã có số liệu cá nhân (đội hình + điểm từ API-Football)
     apifId
       ? supabase.from('match_details')

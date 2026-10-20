@@ -1,0 +1,166 @@
+// Nhận định trước trận bằng Claude. Chỉ chạy phía server (route đồng bộ).
+import Anthropic from '@anthropic-ai/sdk'
+import { tokens } from './apif'
+import type { admin } from './apif-api'
+import { getNews } from './feeds'
+import { normalize, predict, type AiRaw } from './predict'
+import { competitionLabel, vnDateTime, type Match } from './supabase'
+
+type Admin = ReturnType<typeof admin>
+
+// Mặc định theo khuyến nghị của Anthropic; đặt PREDICT_MODEL để đổi (vd. claude-haiku-5-5 rẻ hơn nhiều)
+export const PREDICT_MODEL = process.env.PREDICT_MODEL || 'claude-opus-5-5'
+// Server-side fallback "default" chỉ nhận các model này
+const FALLBACK_MODELS = ['claude-opus-5-5', 'claude-sonnet-5-5', 'claude-opus-5', 'claude-fable-5-1']
+
+const SCHEMA = {
+  type: 'object',
+  properties: {
+    home_goals: { type: 'integer', description: 'Số bàn dự đoán của đội chủ nhà' },
+    away_goals: { type: 'integer', description: 'Số bàn dự đoán của đội khách' },
+    p_home: { type: 'integer', description: 'Xác suất đội chủ nhà thắng, phần trăm 0-100' },
+    p_draw: { type: 'integer', description: 'Xác suất hoà, phần trăm 0-100' },
+    p_away: { type: 'integer', description: 'Xác suất đội khách thắng, phần trăm 0-100' },
+    p_btts: { type: 'integer', description: 'Xác suất cả hai đội cùng ghi bàn, phần trăm 0-100' },
+    p_over25: { type: 'integer', description: 'Xác suất trận đấu có từ 3 bàn trở lên, phần trăm 0-100' },
+    confidence: { type: 'string', enum: ['low', 'medium', 'high'] },
+    key_factors: { type: 'array', items: { type: 'string' }, description: '3 đến 5 yếu tố then chốt, mỗi yếu tố một câu ngắn có số liệu cụ thể' },
+    preview: { type: 'string', description: 'Đoạn nhận định 80-120 từ' },
+  },
+  required: ['home_goals', 'away_goals', 'p_home', 'p_draw', 'p_away', 'p_btts', 'p_over25', 'confidence', 'key_factors', 'preview'],
+  additionalProperties: false,
+}
+
+const SYSTEM = `Bạn là chuyên gia phân tích của chuyên mục nhận định trước trận trên một nhật báo bóng đá Việt Nam. Với mỗi trận, bạn nhận một hồ sơ số liệu và đưa ra dự đoán đã được hiệu chỉnh kỹ.
+
+Cách dự đoán:
+- Bóng đá ít bàn và nhiều bất ngờ: tỉ lệ hoà ở các giải lớn thường khoảng 22-28%, đội mạnh hơn hẳn hiếm khi vượt 75% khả năng thắng. Xác suất cần phản ánh đúng mức độ không chắc chắn.
+- Hồ sơ có kết quả của một mô hình thống kê Poisson (số bàn kỳ vọng và xác suất). Dùng nó làm mốc, rồi điều chỉnh dựa trên phong độ, vị trí trên bảng xếp hạng, thành tích sân nhà/sân khách, đối đầu và tin tức. Nói rõ trong phần yếu tố khi bạn lệch đáng kể so với mô hình và vì sao.
+- Tỉ số dự đoán phải là kết quả khả dĩ nhất và nhất quán với các xác suất bạn đưa ra.
+- Độ tin cậy "high" chỉ khi nhiều nguồn số liệu cùng chỉ về một hướng; ít dữ liệu (đầu mùa, giải cúp) thì để "low".
+
+Nguồn thông tin: chỉ dùng dữ liệu trong hồ sơ. Tiêu đề tin tức có thể cũ hoặc không liên quan đến trận này; chỉ dùng khi chúng rõ ràng nói về một trong hai đội. Không suy diễn chấn thương, đội hình hay sự kiện không có trong hồ sơ.
+
+Văn phong: tiếng Việt tự nhiên, giọng bình luận thể thao, gọi tên đội đúng như trong hồ sơ. Mỗi yếu tố then chốt là một câu ngắn có con số cụ thể lấy từ hồ sơ.`
+
+// ---- Hồ sơ số liệu cho một trận (toàn bộ từ DB, không tốn quota API bóng đá) ----
+type Played = Pick<Match, 'utc_date' | 'competition_code' | 'home_team_id' | 'away_team_id' | 'home_team' | 'away_team' | 'home_score' | 'away_score'>
+const dm = (iso: string) => new Date(iso).toLocaleDateString('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh', day: '2-digit', month: '2-digit' })
+
+function formLine(m: Played, teamId: number) {
+  const home = m.home_team_id === teamId
+  const [mine, theirs] = home ? [m.home_score!, m.away_score!] : [m.away_score!, m.home_score!]
+  const res = mine > theirs ? 'Thắng' : mine === theirs ? 'Hoà' : 'Thua'
+  return `${dm(m.utc_date)} ${competitionLabel(m.competition_code) ?? m.competition_code}: ${m.home_team} ${m.home_score}-${m.away_score} ${m.away_team} (${home ? 'sân nhà' : 'sân khách'}, ${res})`
+}
+
+function record(ms: Played[], teamId: number, venue: 'home' | 'away') {
+  const games = ms.filter((m) => (venue === 'home' ? m.home_team_id : m.away_team_id) === teamId)
+  let w = 0, d = 0, l = 0, gf = 0, ga = 0
+  for (const m of games) {
+    const [f, a] = venue === 'home' ? [m.home_score!, m.away_score!] : [m.away_score!, m.home_score!]
+    gf += f; ga += a
+    if (f > a) w++; else if (f === a) d++; else l++
+  }
+  return games.length ? `${games.length} trận: ${w} thắng, ${d} hoà, ${l} thua, ghi ${gf}, thủng ${ga}` : 'chưa có trận'
+}
+
+export async function buildDossier(db: Admin, m: Match) {
+  const ids = [m.home_team_id, m.away_team_id]
+  const cols = 'utc_date, competition_code, home_team_id, away_team_id, home_team, away_team, home_score, away_score'
+  const finished = (q: ReturnType<ReturnType<Admin['from']>['select']>) => q.eq('status', 'FINISHED').not('home_score', 'is', null)
+  const [teams, table, homeRecent, awayRecent, season, h2h, scorers, votes, news] = await Promise.all([
+    db.from('teams').select('id, name, venue').in('id', ids),
+    db.from('standings').select('team_id, group_name, position, played, won, draw, lost, goals_for, goals_against, points')
+      .eq('competition_code', m.competition_code).in('team_id', ids),
+    finished(db.from('matches').select(cols)).or(`home_team_id.eq.${m.home_team_id},away_team_id.eq.${m.home_team_id}`).order('utc_date', { ascending: false }).limit(6),
+    finished(db.from('matches').select(cols)).or(`home_team_id.eq.${m.away_team_id},away_team_id.eq.${m.away_team_id}`).order('utc_date', { ascending: false }).limit(6),
+    finished(db.from('matches').select(cols)).eq('competition_code', m.competition_code)
+      .or(`home_team_id.in.(${ids}),away_team_id.in.(${ids})`).order('utc_date', { ascending: false }).limit(60),
+    finished(db.from('matches').select(cols))
+      .or(`and(home_team_id.eq.${ids[0]},away_team_id.eq.${ids[1]}),and(home_team_id.eq.${ids[1]},away_team_id.eq.${ids[0]})`)
+      .order('utc_date', { ascending: false }).limit(5),
+    db.from('players').select('name, team_id, goals, assists').in('team_id', ids).gt('goals', 0).order('goals', { ascending: false }).limit(10),
+    db.rpc('vote_counts', { mid: m.id }),
+    getNews().catch(() => []),
+  ])
+  const name = (id: number) => (id === m.home_team_id ? m.home_team : m.away_team)
+  const venue = teams.data?.find((t) => t.id === m.home_team_id)?.venue
+  const lines: string[] = [
+    `# Trận đấu`,
+    `${competitionLabel(m.competition_code) ?? m.competition}${m.matchday ? `, vòng ${m.matchday}` : ''}: ${m.home_team} (chủ nhà) gặp ${m.away_team} (khách)`,
+    `Giờ bóng lăn: ${vnDateTime(m.utc_date)} (giờ Việt Nam)${venue ? `, sân ${venue}` : ''}`,
+  ]
+
+  lines.push('', '# Bảng xếp hạng')
+  for (const id of ids) {
+    const s = table.data?.find((r) => r.team_id === id)
+    lines.push(s ? `${name(id)}: hạng ${s.position}${s.group_name ? ` (${s.group_name})` : ''}, ${s.played} trận, ${s.won}-${s.draw}-${s.lost}, hiệu số ${s.goals_for}-${s.goals_against}, ${s.points} điểm` : `${name(id)}: không có trong bảng xếp hạng giải này`)
+  }
+
+  const comp = (season.data ?? []) as Played[]
+  lines.push('', '# Thành tích trong giải mùa này',
+    `${m.home_team} khi đá sân nhà: ${record(comp, m.home_team_id, 'home')}`,
+    `${m.away_team} khi đá sân khách: ${record(comp, m.away_team_id, 'away')}`)
+
+  for (const [id, recent] of [[m.home_team_id, homeRecent], [m.away_team_id, awayRecent]] as const) {
+    lines.push('', `# 6 trận gần nhất của ${name(id)} (mọi giải, mới nhất trước)`)
+    lines.push(...((recent.data ?? []) as Played[]).map((x) => formLine(x, id)))
+    if (!recent.data?.length) lines.push('Chưa có dữ liệu')
+  }
+
+  lines.push('', '# Đối đầu gần đây')
+  lines.push(...((h2h.data ?? []) as Played[]).map((x) => `${dm(x.utc_date)}: ${x.home_team} ${x.home_score}-${x.away_score} ${x.away_team}`))
+  if (!h2h.data?.length) lines.push('Chưa có trận đối đầu trong dữ liệu')
+
+  lines.push('', '# Cầu thủ ghi bàn nhiều nhất (mùa này)')
+  for (const id of ids) {
+    const top = (scorers.data ?? []).filter((p) => p.team_id === id).slice(0, 3)
+    lines.push(`${name(id)}: ${top.length ? top.map((p) => `${p.name} ${p.goals} bàn, ${p.assists} kiến tạo`).join('; ') : 'không có dữ liệu'}`)
+  }
+
+  if (m.xg_home !== null && m.xg_away !== null) {
+    const p = predict(m.xg_home, m.xg_away)
+    const pc = (x: number) => `${Math.round(x * 100)}%`
+    lines.push('', '# Mô hình thống kê Poisson (mốc tham chiếu)',
+      `Số bàn kỳ vọng: ${m.home_team} ${m.xg_home.toFixed(2)}, ${m.away_team} ${m.xg_away.toFixed(2)}`,
+      `Xác suất: chủ nhà thắng ${pc(p.home)}, hoà ${pc(p.draw)}, khách thắng ${pc(p.away)}`,
+      `Tỉ số khả dĩ: ${p.top.map((s) => `${s.home}-${s.away} (${pc(s.p)})`).join(', ')}`)
+  }
+
+  const v = Object.fromEntries(((votes.data ?? []) as { choice: string; n: number }[]).map((r) => [r.choice, Number(r.n)]))
+  const total = (v.H ?? 0) + (v.D ?? 0) + (v.A ?? 0)
+  if (total >= 5) lines.push('', `# Bình chọn của bạn đọc (${total} phiếu)`, `Chủ nhà thắng ${v.H ?? 0}, hoà ${v.D ?? 0}, khách thắng ${v.A ?? 0}`)
+
+  // Tin tức: tiêu đề nhắc tới một trong hai đội (so theo từ khoá tên đội)
+  const keys = ids.map((id) => tokens(name(id)).filter((t) => t.length >= 4))
+  const related = news.filter((n) => keys.some((k) => k.length && k.every((t) => tokens(n.title).includes(t)))).slice(0, 6)
+  if (related.length) {
+    lines.push('', '# Tin tức gần đây có nhắc tới hai đội (có thể cũ hoặc không liên quan trận này)')
+    lines.push(...related.map((n) => `- ${n.date ? dm(n.date) + ' ' : ''}${n.source}: ${n.title}. ${n.summary.slice(0, 200)}`))
+  }
+  return lines.join('\n')
+}
+
+// Gọi Claude, trả về bản ghi để lưu vào ai_predictions
+export async function aiPredict(db: Admin, m: Match) {
+  const dossier = await buildDossier(db, m)
+  const client = new Anthropic()
+  const useFallback = FALLBACK_MODELS.includes(PREDICT_MODEL)
+  const res = await client.beta.messages.create({
+    model: PREDICT_MODEL,
+    max_tokens: 16000,
+    // Server-side fallback: nếu model từ chối (rất hiếm với nội dung bóng đá) thì API tự chạy lại bằng model phù hợp
+    ...(useFallback ? { betas: ['server-side-fallback-2026-07-01'], fallbacks: 'default' as const } : {}),
+    output_config: { effort: 'medium', format: { type: 'json_schema', schema: SCHEMA } },
+    system: SYSTEM,
+    messages: [{ role: 'user', content: `Hồ sơ trận đấu:\n\n${dossier}\n\nHãy đưa ra nhận định và dự đoán cho trận này.` }],
+  })
+  if (res.stop_reason === 'refusal') throw new Error(`Model từ chối (${res.stop_details?.category ?? 'không rõ'})`)
+  if (res.stop_reason === 'max_tokens') throw new Error('Hết max_tokens trước khi trả lời xong')
+  const text = res.content.find((b) => b.type === 'text')
+  if (!text || text.type !== 'text') throw new Error('Không có nội dung trả về')
+  const out = normalize(JSON.parse(text.text) as AiRaw)
+  console.log('[ai]', m.id, res.model, `in ${res.usage.input_tokens} / out ${res.usage.output_tokens} tokens`)
+  return { match_id: m.id, model: res.model, ...out }
+}
